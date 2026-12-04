@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+    <!-- Background -->
+    <path
+        android:fillColor="#0B1220"
+        android:pathData="M0,0h320v180h-320z" />
+    <!-- Accent top stripe -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M0,0h320v6h-320z" />
+    <!-- Subtle geometric card accent -->
+    <path
+        android:fillColor="#162238"
+        android:pathData="M180,0L320,0L320,180L130,180Z" />
+    <!-- Remote silhouette -->
+    <path
+        android:fillColor="#1E293B"
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="3"
+        android:pathData="M52,28L108,28A10,10 0 0,1 118,38L118,142A10,10 0 0,1 108,152L52,152A10,10 0 0,1 42,142L42,38A10,10 0 0,1 52,28Z" />
+    <!-- Blocked power/TV button -->
+    <path
+        android:fillColor="#EF4444"
+        android:pathData="M96,44m-6,0a6,6 0 1,0 12,0a6,6 0 1,0 -12,0" />
+    <!-- D-Pad ring -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M80,82m-18,0a18,18 0 1,0 36,0a18,18 0 1,0 -36,0" />
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M80,82m-7,0a7,7 0 1,0 14,0a7,7 0 1,0 -14,0" />
+    <!-- Sound waves -->
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M168,70L168,110L188,125L188,55Z"
+        android:fillColor="#38BDF8" />
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M206,72C215,82 215,98 206,108" />
+    <path
+        android:strokeColor="#38BDF8"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M222,58C238,76 238,104 222,122" />
+    <path
+        android:strokeColor="#22C55E"
+        android:strokeWidth="5"
+        android:strokeLineCap="round"
+        android:pathData="M244,88L256,100L278,76" />
+</vector>

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:orientation="vertical">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Tuş Yönetimi &amp; Override"
+        android:textColor="@color/text_primary"
+        android:textSize="22sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Sony RMF-TX310E veya diğer kumanda tuşlarını öğrenin; kısa/uzun basışa engelleyin ya da uygulama/site/işlev atayın."
+        android:textColor="@color/text_secondary"
+        android:textSize="14sp" />
+
+    <!-- First Button Row: Key Learning & Presets -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnStartLearnKey"
+            style="@style/KumandanButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:text="+ Tuş Öğren (3x)" />
+
+        <Button
+            android:id="@+id/btnQuickLearn1x"
+            style="@style/KumandanButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:text="⚡ Hızlı Öğren (1x)" />
+
+        <Button
+            android:id="@+id/btnSonyPresets"
+            style="@style/KumandanButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:text="📺 Sony Hazır Tuşlar" />
+
+        <Button
+            android:id="@+id/btnRecentKeys"
+            style="@style/KumandanButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="🕒 Son Tuşlar" />
+    </LinearLayout>
+
+    <!-- Second Button Row: Watchdog & Live TV Block -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnToggleWatchdog"
+            style="@style/KumandanButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="10dp"
+            android:layout_weight="1"
+            android:text="Sony TV Watchdog: AÇIK" />
+
+        <Button
+            android:id="@+id/btnToggleAlwaysBlockLiveTv"
+            style="@style/KumandanButton"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Canlı TV (tvx) Kalıcı Engel: KAPALI" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/buttonsEmptyHint"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/tv_card_bg"
+        android:padding="16dp"
+        android:text="Henüz kayıtlı tuş kuralı yok. Yukarıdan '+ Tuş Öğren (3x)', '⚡ Hızlı Öğren (1x)' veya '📺 Sony Hazır Tuşlar' ile kural ekleyebilirsiniz."
+        android:textColor="@color/text_secondary"
+        android:textSize="14sp" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rulesRecyclerView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="10dp"
+        android:layout_weight="1" />
+
+</LinearLayout>

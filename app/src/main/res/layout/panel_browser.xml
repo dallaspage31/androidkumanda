@@ -1,0 +1,178 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Tarayıcı &amp; Hızlı Kısayollar"
+            android:textColor="@color/text_primary"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Reklamsız medya tarayıcısı korumalarını, imleç hızını, sayfa yakınlaştırmasını ve hızlı giriş kısayollarını yönetin."
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
+
+        <!-- Browser Summary Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/tv_card_bg"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/browserPanelSummaryText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:lineSpacingExtra="3dp"
+                android:text="Tarayıcı ayarları yükleniyor..."
+                android:textColor="@color/text_primary"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Quick Actions Row -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Hızlı İşlemler"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBrowserOpenNow"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="🌐 Tarayıcıyı Aç" />
+
+            <Button
+                android:id="@+id/btnBrowserAddShortcut"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="+ Kısayol Ekle" />
+
+            <Button
+                android:id="@+id/btnBrowserRestoreDefaults"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="📥 Varsayılan Kısayollar" />
+        </LinearLayout>
+
+        <!-- Toggles Row -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Koruma &amp; Tarayıcı Modu"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBrowserToggleAdBlock"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="🛡️ Reklam Engel: AÇIK" />
+
+            <Button
+                android:id="@+id/btnBrowserToggleRedirect"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="🔒 Yönlendirme Koruma: AÇIK" />
+
+            <Button
+                android:id="@+id/btnBrowserToggleUa"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="🖥️ Masaüstü UA: AÇIK" />
+        </LinearLayout>
+
+        <!-- Tuning & Cleanup Row -->
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:text="Görünüm, İmleç &amp; Temizlik"
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBrowserCycleZoom"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="🔍 Sayfa Boyutu: %100" />
+
+            <Button
+                android:id="@+id/btnBrowserCycleCursor"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="🎯 İmleç Hızı: Dengeli" />
+
+            <Button
+                android:id="@+id/btnBrowserClearData"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@drawable/tv_btn_danger_selector"
+                android:text="🧹 Önbellek &amp; Çerez Sil" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>

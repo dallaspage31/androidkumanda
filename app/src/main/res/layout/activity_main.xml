@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_root"
+    android:orientation="horizontal"
+    android:paddingStart="48dp"
+    android:paddingTop="28dp"
+    android:paddingEnd="48dp"
+    android:paddingBottom="28dp">
+
+    <!-- Left Navigation Sidebar -->
+    <LinearLayout
+        android:id="@+id/sidebar"
+        android:layout_width="240dp"
+        android:layout_height="match_parent"
+        android:background="@drawable/tv_card_bg"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="KUMANDAN"
+            android:textColor="@color/accent_cyan"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/sidebarVersionText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="v3.0.0 · Sony TV &amp; Launcher"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="14dp"
+            android:background="@color/border_subtle" />
+
+        <Button
+            android:id="@+id/navStatusBtn"
+            style="@style/KumandanNavButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="1. Durum &amp; Kurulum" />
+
+        <Button
+            android:id="@+id/navButtonsBtn"
+            style="@style/KumandanNavButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="2. Tuş Yönetimi" />
+
+        <Button
+            android:id="@+id/navBrowserBtn"
+            style="@style/KumandanNavButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="3. Tarayıcı &amp; Kısayollar" />
+
+        <Button
+            android:id="@+id/navWebBtn"
+            style="@style/KumandanNavButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="4. Güncelleme, Web &amp; Loglar" />
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/sidebarQuickStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@color/bg_root"
+            android:padding="10dp"
+            android:text="Servis: Kontrol ediliyor..."
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Right Content Area -->
+    <FrameLayout
+        android:id="@+id/contentFrame"
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:layout_marginStart="18dp"
+        android:layout_weight="1">
+
+        <include
+            android:id="@+id/panelStatus"
+            layout="@layout/panel_status" />
+
+        <include
+            android:id="@+id/panelButtons"
+            layout="@layout/panel_buttons"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/panelBrowser"
+            layout="@layout/panel_browser"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/panelWeb"
+            layout="@layout/panel_web_ota"
+            android:visibility="gone" />
+    </FrameLayout>
+
+</LinearLayout>

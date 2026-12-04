@@ -1,0 +1,170 @@
+package com.kumandan.tv
+
+import com.kumandan.tv.browser.AdBlockEngine
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AdBlockEngineTest {
+
+    @Test
+    fun blocksAdDomainsAndSubdomainsButAllowsContentAndMedia() {
+        assertTrue(AdBlockEngine.shouldBlockRequest("https://ads.doubleclick.net/pixel.js", adBlockEnabled = true))
+        assertTrue(AdBlockEngine.shouldBlockRequest("https://cdn.popads.net/pop.js", adBlockEnabled = true))
+        assertTrue(AdBlockEngine.shouldBlockRequest("https://imasdk.googleapis.com/js/sdkloader/ima3.js", adBlockEnabled = true))
+        assertTrue(AdBlockEngine.shouldBlockRequest("https://example.com/pagead/view.js", adBlockEnabled = true))
+        assertTrue(AdBlockEngine.shouldBlockRequest("https://cdn.moatads.com/track.js", adBlockEnabled = true))
+
+        // Respect toggle off
+        assertFalse(AdBlockEngine.shouldBlockRequest("https://ads.doubleclick.net/pixel.js", adBlockEnabled = false))
+
+        // Preserve media segments and playlists
+        assertTrue(AdBlockEngine.isMediaStreamUrl("https://cdn.example.com/video/index.m3u8?token=abc"))
+        assertFalse(AdBlockEngine.shouldBlockRequest("https://cdn.example.com/ads/segment_01.ts?t=1", adBlockEnabled = true))
+        assertFalse(AdBlockEngine.shouldBlockRequest("https://www.youtube.com/tv", adBlockEnabled = true))
+    }
+
+    @Test
+    fun blocksPopupsAndCrossDomainHijacksWhileAllowingSameRootAndSafeDomains() {
+        val current = "https://www.example.com/watch/123"
+
+        // Block intent:// and market:// popups
+        assertTrue(AdBlockEngine.shouldBlockNavigation("intent://open#Intent;end", current, adBlockEnabled = true, strictRedirectGuard = true))
+        assertTrue(AdBlockEngine.shouldBlockNavigation("market://details?id=bad", current, adBlockEnabled = true, strictRedirectGuard = true))
+
+        // Block ad domain navigation even with user gesture
+        assertTrue(
+            AdBlockEngine.shouldBlockNavigation(
+                "https://popcash.net/go",
+                current,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = false
+            )
+        )
+
+        // Block random off-domain redirect when strictRedirectGuard=true
+        assertTrue(AdBlockEngine.shouldBlockNavigation("https://random-promo-redirect.xyz/bonus", current, adBlockEnabled = true, strictRedirectGuard = true))
+
+        // Allow same registrable root domain (www -> m / player subdomain)
+        assertFalse(AdBlockEngine.shouldBlockNavigation("https://m.example.com/watch/123", current, adBlockEnabled = true, strictRedirectGuard = true))
+
+        // Allow safe known domains (Google/YouTube/Vimeo)
+        assertFalse(AdBlockEngine.shouldBlockNavigation("https://www.youtube.com/watch?v=123", current, adBlockEnabled = true, strictRedirectGuard = true))
+
+        // Allow cross-domain when strictRedirectGuard=false (if not an ad domain)
+        assertFalse(AdBlockEngine.shouldBlockNavigation("https://other-site.org/page", current, adBlockEnabled = true, strictRedirectGuard = false))
+    }
+
+    @Test
+    fun allowsUserClickedSearchResultsButBlocksAutomaticRedirectsAndAdLinksFromSearch() {
+        val googleSearch = "https://www.google.com/search?q=belgesel"
+        val bingSearch = "https://www.bing.com/search?q=belgesel"
+        val yandexSearch = "https://yandex.com.tr/search/?text=belgesel"
+
+        // User-clicked search result (non-redirect) should be allowed
+        assertFalse(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://www.imdb.com/title/tt0111161/",
+                currentPageUrl = googleSearch,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = false
+            )
+        )
+        assertFalse(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://www.bbc.co.uk/news",
+                currentPageUrl = bingSearch,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = false
+            )
+        )
+        assertFalse(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://tr.khanacademy.org/",
+                currentPageUrl = yandexSearch,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = false
+            )
+        )
+
+        // Non-gesture or HTTP redirect from search engine to arbitrary third-party domain is blocked
+        assertTrue(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://random-redirect.xyz/offer",
+                currentPageUrl = googleSearch,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = false,
+                isRedirect = false
+            )
+        )
+        assertTrue(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://random-redirect.xyz/offer",
+                currentPageUrl = googleSearch,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = true
+            )
+        )
+
+        // Ad domains always blocked even on user gesture from search
+        assertTrue(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://www.googleadservices.com/pagead/aclk",
+                currentPageUrl = googleSearch,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = false
+            )
+        )
+    }
+
+    @Test
+    fun detectsSuspiciousBettingAndAdHostsWhileAllowingLegitimateSites() {
+        assertTrue(AdBlockEngine.isSuspiciousAdOrBettingHost("meritking914.com"))
+        assertTrue(AdBlockEngine.isSuspiciousAdOrBettingHost("casibom482.com"))
+
+        assertFalse(AdBlockEngine.isSuspiciousAdOrBettingHost("google.com"))
+        assertFalse(AdBlockEngine.isSuspiciousAdOrBettingHost("tabii.com"))
+        assertFalse(AdBlockEngine.isSuspiciousAdOrBettingHost("puhutv.com"))
+    }
+
+    @Test
+    fun detectsLikelyMirrorDomainSwitches() {
+        assertTrue(AdBlockEngine.isLikelyMirrorDomainSwitch("ornekfilm12.com", "ornekfilm13.com"))
+        assertTrue(AdBlockEngine.isLikelyMirrorDomainSwitch("dizisite.org", "dizisite2.org"))
+
+        assertFalse(AdBlockEngine.isLikelyMirrorDomainSwitch("youtube.com", "youtube.com"))
+        assertFalse(AdBlockEngine.isLikelyMirrorDomainSwitch("google.com", "film.com"))
+    }
+
+    @Test
+    fun cosmeticHideJsIsAndroid9CompatibleAndDisablesWindowOpen() {
+        val js = AdBlockEngine.COSMETIC_HIDE_JS
+        assertFalse("Must not use CSS :has() on Android 9 WebView", js.contains(":has("))
+        assertFalse("Must not use CSS :is() on Android 9 WebView", js.contains(":is("))
+        assertFalse("Must not use CSS :where() on Android 9 WebView", js.contains(":where("))
+        assertTrue("Must neutralize window.open popups", js.contains("window.open"))
+        assertNotNull(js)
+    }
+
+    @Test
+    fun extractsHostAndRegistrableRootAccurately() {
+        assertEquals("www.example.com", AdBlockEngine.extractHost("https://www.example.com:8443/path?x=1"))
+        assertEquals("example.com", AdBlockEngine.registrableRoot("sub.m.example.com"))
+        assertEquals("site.com.tr", AdBlockEngine.registrableRoot("cdn.site.com.tr"))
+    }
+}

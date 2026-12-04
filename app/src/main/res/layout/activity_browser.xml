@@ -1,0 +1,368 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg_root">
+
+    <LinearLayout
+        android:id="@+id/browserMainContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingTop="14dp">
+
+        <!-- Compact TV Overscan-Safe Top Bar -->
+        <LinearLayout
+            android:id="@+id/browserToolbar"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:background="#111827"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="36dp"
+            android:paddingEnd="36dp">
+
+            <Button
+                android:id="@+id/btnNavBack"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="←"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/btnNavForward"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="→"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/btnNavReload"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="↻"
+                android:textSize="16sp" />
+
+            <Button
+                android:id="@+id/btnNavHome"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="8dp"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="🏠"
+                android:textSize="15sp" />
+
+            <EditText
+                android:id="@+id/browserUrlEdit"
+                android:layout_width="0dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="#0B0F17"
+                android:hint="Site adresi veya Google araması..."
+                android:imeOptions="actionGo"
+                android:inputType="textUri"
+                android:paddingStart="12dp"
+                android:paddingEnd="12dp"
+                android:singleLine="true"
+                android:textColor="@color/text_primary"
+                android:textColorHint="@color/text_muted"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnUrlGo"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="12dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="4dp"
+                android:text="Git"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnBookmarkStar"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="⭐"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnToggleAdBlock"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp"
+                android:text="🛡️ 0"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnToggleRedirectGuard"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp"
+                android:text="🔒 Yönl."
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnToggleUa"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp"
+                android:text="🖥️ PC"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnBrowserMenu"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="⚙️"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnCloseBrowser"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:background="@drawable/tv_btn_danger_selector"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="✕"
+                android:textSize="15sp" />
+        </LinearLayout>
+
+        <ProgressBar
+            android:id="@+id/browserProgressBar"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3dp"
+            android:max="100"
+            android:progressDrawable="@drawable/volume_progress_drawable"
+            android:visibility="gone" />
+
+        <!-- Blocked Cross-Domain Redirect Prompt Banner -->
+        <LinearLayout
+            android:id="@+id/blockedRedirectBar"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="#261D0D"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="36dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="36dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/blockedRedirectText"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="🛡️ Yönlendirme engellendi"
+                android:textColor="#FCD34D"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnAllowRedirect"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginStart="10dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="34dp"
+                android:paddingStart="12dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="4dp"
+                android:text="Yine de Aç"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnDismissRedirect"
+                style="@style/KumandanButton"
+                android:layout_width="38dp"
+                android:layout_height="34dp"
+                android:minHeight="34dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="✕"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Web Content & Speed Dial -->
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <com.kumandan.tv.browser.TvCursorLayout
+                android:id="@+id/cursorLayout"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:focusable="true"
+                android:focusableInTouchMode="true">
+
+                <WebView
+                    android:id="@+id/browserWebView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent" />
+            </com.kumandan.tv.browser.TvCursorLayout>
+
+            <!-- Speed Dial Home Overlay -->
+            <LinearLayout
+                android:id="@+id/browserSpeedDialPanel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@color/bg_root"
+                android:orientation="vertical"
+                android:paddingStart="48dp"
+                android:paddingTop="24dp"
+                android:paddingEnd="48dp"
+                android:paddingBottom="24dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Hızlı Giriş &amp; Reklamsız Medya Tarayıcı"
+                        android:textColor="@color/text_primary"
+                        android:textSize="22sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btnSpeedDialAdd"
+                        style="@style/KumandanButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="+ Yeni Kısayol Ekle" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/browserWebHintText"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="İpucu: Telefonunuzdan Web Konsolunu açarak istediğiniz tüm izleme sitelerini saniyeler içinde buraya ekleyebilirsiniz."
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13sp" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/speedDialRecyclerView"
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_marginTop="16dp"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
+        </FrameLayout>
+    </LinearLayout>
+
+    <!-- Fullscreen HTML5 Video Wrapper with Optional Cursor Overlay -->
+    <com.kumandan.tv.browser.TvCursorLayout
+        android:id="@+id/fullscreenCursorLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/fullscreenVideoContainer"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <TextView
+            android:id="@+id/fullscreenHintText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|center_horizontal"
+            android:layout_marginBottom="36dp"
+            android:background="#B30B0F17"
+            android:paddingStart="16dp"
+            android:paddingTop="8dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="8dp"
+            android:text="Tam Ekran · Geri: Çık · Menü: İmleç Aç/Kapat · OK: Oynat/Duraklat"
+            android:textColor="#F8FAFC"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </com.kumandan.tv.browser.TvCursorLayout>
+
+</FrameLayout>

@@ -1,0 +1,172 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="16dp">
+
+        <TextView
+            android:id="@+id/statusTitleText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Durum &amp; Kurulum Özeti"
+            android:textColor="@color/text_primary"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/statusSubtitleText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Sony Android TV kumanda tuş kontrolü, Home koruması ve reklamsız tarayıcı durumu."
+            android:textColor="@color/text_secondary"
+            android:textSize="14sp" />
+
+        <!-- Status Summary Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/tv_card_bg"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/statusAccessibilityText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Erişilebilirlik Servisi: Kontrol ediliyor..."
+                android:textColor="@color/text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/statusInstallPermText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Uygulama Güncelleme İzni: Kontrol ediliyor..."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/statusRulesCountText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Kayıtlı Tuş Kuralları: 0"
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/statusDeviceInfoText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Cihaz: --"
+                android:textColor="@color/text_muted"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/statusWebUrlText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Yerel Web Paneli: --"
+                android:textColor="@color/accent_cyan"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Action Buttons -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnOpenAccessibility"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:text="1. Erişilebilirlik Ayarlarını Aç" />
+
+            <Button
+                android:id="@+id/btnOpenInstallPerm"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="2. Uygulama Yükleme İzni Aç" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBackToLauncher"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:text="🏠 Kumandan Ana Ekranı (Launcher)" />
+
+            <Button
+                android:id="@+id/btnToggleLauncherTakeover"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Home Koruması (ADB'siz): KAPALI" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnEmergencyReset"
+            style="@style/KumandanButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/tv_btn_danger_selector"
+            android:text="Tüm Tuş Kurallarını ve Ayarları Sıfırla  (Acil Kısayol: Menüde 4x EXIT/Geri)" />
+
+        <!-- Sony RMF-TX310E + Web Konsolu Quick Tips Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/tv_card_bg"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Sony RMF-TX310E &amp; Web Konsolu Hızlı İpuçları"
+                android:textColor="@color/accent_cyan"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:lineSpacingExtra="3dp"
+                android:text="• Tuş Yönetimi'nden TV, Amazon, Netflix, Guide veya renkli tuşlara kısa ve uzun basış kuralları tanımlayabilirsiniz.\n• Sony TV Watchdog, yanlışlıkla açılan Canlı TV (tvx) veya partner uygulamalarını otomatik geri döndürür.\n• Home Koruması açıkken kumandadaki Home tuşu doğrudan Kumandan ana ekranını açar.\n• Aynı Wi-Fi/LAN ağındaki telefondan http://TV_IP:8765 adresini açarak APK yükleyebilir, kısayol ekleyebilir ve canlı logları görebilirsiniz."
+                android:textColor="@color/text_secondary"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>
