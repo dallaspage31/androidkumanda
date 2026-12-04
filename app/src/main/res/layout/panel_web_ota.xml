@@ -147,6 +147,57 @@
                 android:textSize="13sp" />
         </LinearLayout>
 
+        <!-- USB Flash Drive Operations Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/tv_card_bg"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="💾 USB Flash Bellek İşlemleri (Telefonsuz)"
+                android:textColor="@color/text_primary"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnUsbInstallApk"
+                    style="@style/KumandanButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:text="💾 USB'den APK Kur" />
+
+                <Button
+                    android:id="@+id/btnUsbExportBackup"
+                    style="@style/KumandanButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:layout_weight="1"
+                    android:text="💾 USB'ye Yedekle" />
+
+                <Button
+                    android:id="@+id/btnUsbImportBackup"
+                    style="@style/KumandanButton"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="📂 USB'den Yedek Yükle" />
+            </LinearLayout>
+        </LinearLayout>
+
         <!-- Embedded Live Logs Card -->
         <LinearLayout
             android:layout_width="match_parent"

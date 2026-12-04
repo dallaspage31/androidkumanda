@@ -1,5 +1,6 @@
 package com.kumandan.tv.ui
 
+import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
@@ -16,6 +17,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -24,6 +26,9 @@ import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kumandan.tv.BuildConfig
 import com.kumandan.tv.R
+import com.kumandan.tv.adb.AccessibilitySelfHealer
+import com.kumandan.tv.adb.SonyDebloatCatalog
+import com.kumandan.tv.adb.TvBoosterManager
 import com.kumandan.tv.core.AppConfig
 import com.kumandan.tv.core.ButtonActionType
 import com.kumandan.tv.core.ButtonRule
@@ -39,6 +44,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.util.UUID
 import kotlin.random.Random
 
@@ -72,6 +78,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var buttonsEmptyHint: TextView
     private lateinit var rulesAdapter: RulesAdapter
 
+    // Booster (On-TV Local ADB) panel
+    private lateinit var boosterRamAndAdbStatusText: TextView
+    private lateinit var btnBoosterOpenDevOpts: Button
+    private lateinit var btnBoosterConnectAdb: Button
+    private lateinit var btnBoosterRunSafeDebloat: Button
+    private lateinit var btnBoosterRestoreAll: Button
+    private lateinit var btnBoosterFreezeStockLauncher: Button
+    private lateinit var btnBoosterPartnerAndApps: Button
+    private lateinit var boosterOutputText: TextView
+    private lateinit var boosterManager: TvBoosterManager
+    private var boosterBusy: Boolean = false
+
     // Browser panel
     private lateinit var browserPanelSummaryText: TextView
     private lateinit var btnBrowserOpenNow: Button
@@ -84,7 +102,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnBrowserCycleCursor: Button
     private lateinit var btnBrowserClearData: Button
 
-    // Web, OTA & Logs panel
+    // Web, OTA, USB & Logs panel
     private lateinit var webAddressBanner: TextView
     private lateinit var btnToggleWebServer: Button
     private lateinit var btnToggleWebPin: Button
@@ -92,6 +110,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnRunOta: Button
     private lateinit var btnForceOta: Button
     private lateinit var otaStatusText: TextView
+    private lateinit var btnUsbInstallApk: Button
+    private lateinit var btnUsbExportBackup: Button
+    private lateinit var btnUsbImportBackup: Button
     private lateinit var logsScrollView: ScrollView
     private lateinit var logsTextView: TextView
 
@@ -99,21 +120,45 @@ class MainActivity : AppCompatActivity() {
     private val backupResetTracker = EmergencyResetTracker(requiredCount = 4, windowMs = 2500L)
     private var currentTabIndex: Int = 0
     private var pendingRuleDraft: ButtonRule? = null
+    private var pendingStorageAction: (() -> Unit)? = null
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingStorageAction
+        pendingStorageAction = null
+        if (granted) {
+            action?.invoke()
+        } else {
+            Toast.makeText(
+                this,
+                "USB dosyalarını okuyabilmek için depolama izni gerekiyor.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        boosterManager = TvBoosterManager(
+            context = this,
+            configRepository = ServiceBridge.configRepository,
+            logger = ServiceBridge.logger
+        )
+
         bindViews()
         setupNavigation()
         setupStatusPanel()
         setupButtonsPanel()
+        setupBoosterPanel()
         setupBrowserPanel()
-        setupWebAndLogsPanel()
+        setupWebUsbAndLogsPanel()
         observeState()
 
         ensureKeepAliveStarted()
-        val initialTab = intent?.getIntExtra(EXTRA_INITIAL_TAB, 0)?.coerceIn(0, 3) ?: 0
+        val initialTab = intent?.getIntExtra(EXTRA_INITIAL_TAB, 0)?.coerceIn(0, 4) ?: 0
         selectTab(initialTab)
 
         val serviceOk = ServiceBridge.serviceConnected.value || isAccessibilityServiceEnabledInSystem()
@@ -128,7 +173,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val tab = intent.getIntExtra(EXTRA_INITIAL_TAB, -1)
-        if (tab in 0..3) {
+        if (tab in 0..4) {
             selectTab(tab)
             navButtons[tab].requestFocus()
         }
@@ -137,16 +182,17 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         ServiceBridge.setSettingsUiForeground(true)
+        AccessibilitySelfHealer.ensureEnabledIfPermitted(this)
         refreshStatusViews(
             ServiceBridge.configRepository.currentConfig(),
             ServiceBridge.configRepository.currentRules(),
             ServiceBridge.serviceConnected.value
         )
+        refreshBoosterPanelStatus()
     }
 
     override fun onPause() {
         ServiceBridge.setSettingsUiForeground(false)
-        // Important: do NOT cancel active key learning on brief Sony system window transitions!
         super.onPause()
     }
 
@@ -200,18 +246,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun bindViews() {
         findViewById<TextView>(R.id.sidebarVersionText).text =
-            "v${BuildConfig.VERSION_NAME} · Sony Launcher & Tuş"
+            "v${BuildConfig.VERSION_NAME} · Sony TV & Launcher"
         sidebarQuickStatus = findViewById(R.id.sidebarQuickStatus)
 
         navButtons = listOf(
             findViewById(R.id.navStatusBtn),
             findViewById(R.id.navButtonsBtn),
+            findViewById(R.id.navBoosterBtn),
             findViewById(R.id.navBrowserBtn),
             findViewById(R.id.navWebBtn)
         )
         panels = listOf(
             findViewById(R.id.panelStatus),
             findViewById(R.id.panelButtons),
+            findViewById(R.id.panelBooster),
             findViewById(R.id.panelBrowser),
             findViewById(R.id.panelWeb)
         )
@@ -237,6 +285,15 @@ class MainActivity : AppCompatActivity() {
         btnToggleAlwaysBlockLiveTv = findViewById(R.id.btnToggleAlwaysBlockLiveTv)
         buttonsEmptyHint = findViewById(R.id.buttonsEmptyHint)
 
+        boosterRamAndAdbStatusText = findViewById(R.id.boosterRamAndAdbStatusText)
+        btnBoosterOpenDevOpts = findViewById(R.id.btnBoosterOpenDevOpts)
+        btnBoosterConnectAdb = findViewById(R.id.btnBoosterConnectAdb)
+        btnBoosterRunSafeDebloat = findViewById(R.id.btnBoosterRunSafeDebloat)
+        btnBoosterRestoreAll = findViewById(R.id.btnBoosterRestoreAll)
+        btnBoosterFreezeStockLauncher = findViewById(R.id.btnBoosterFreezeStockLauncher)
+        btnBoosterPartnerAndApps = findViewById(R.id.btnBoosterPartnerAndApps)
+        boosterOutputText = findViewById(R.id.boosterOutputText)
+
         browserPanelSummaryText = findViewById(R.id.browserPanelSummaryText)
         btnBrowserOpenNow = findViewById(R.id.btnBrowserOpenNow)
         btnBrowserAddShortcut = findViewById(R.id.btnBrowserAddShortcut)
@@ -255,6 +312,9 @@ class MainActivity : AppCompatActivity() {
         btnRunOta = findViewById(R.id.btnRunOta)
         btnForceOta = findViewById(R.id.btnForceOta)
         otaStatusText = findViewById(R.id.otaStatusText)
+        btnUsbInstallApk = findViewById(R.id.btnUsbInstallApk)
+        btnUsbExportBackup = findViewById(R.id.btnUsbExportBackup)
+        btnUsbImportBackup = findViewById(R.id.btnUsbImportBackup)
         logsScrollView = findViewById(R.id.logsScrollView)
         logsTextView = findViewById(R.id.logsTextView)
     }
@@ -276,15 +336,17 @@ class MainActivity : AppCompatActivity() {
         panels.forEachIndexed { idx, view ->
             view.visibility = if (idx == index) View.VISIBLE else View.GONE
         }
-        if (index == 2) {
-            refreshBrowserPanel(
+        when (index) {
+            2 -> refreshBoosterPanelStatus()
+            3 -> refreshBrowserPanel(
                 ServiceBridge.configRepository.currentConfig(),
                 ServiceBridge.configRepository.currentBookmarks().size
             )
-        } else if (index == 3) {
-            logsTextView.text = ServiceBridge.logger.dumpPlainText()
-            logsScrollView.post {
-                logsScrollView.scrollTo(0, logsTextView.bottom)
+            4 -> {
+                logsTextView.text = ServiceBridge.logger.dumpPlainText()
+                logsScrollView.post {
+                    logsScrollView.scrollTo(0, logsTextView.bottom)
+                }
             }
         }
     }
@@ -369,6 +431,196 @@ class MainActivity : AppCompatActivity() {
         rv.itemAnimator = null
     }
 
+    private fun setupBoosterPanel() {
+        btnBoosterOpenDevOpts.setOnClickListener {
+            TvSettingsNavigator.openDeveloperOptions(this)
+        }
+
+        btnBoosterConnectAdb.setOnClickListener {
+            runAdbTask("Yerel ADB Bağlantısı") { onWait, onProg ->
+                boosterManager.testAndPairLocalAdb(onWait, onProg)
+            }
+        }
+
+        btnBoosterRunSafeDebloat.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("🚀 Sony KD-55XF9005 Güvenli Hızlandırma")
+                .setMessage(
+                    "Gereksiz Sony/Google arka plan servisleri (ekran koruyucu, demo modu, promosyonlar, Samba telemetri, eski yazılımlar) kullanıcı bazında uyutulacak (~500 MB RAM açılır).\n\n" +
+                        "HDMI 1–4, tuner, TV ayarları ve WebView kesinlikle korunur ve istediğin an 'Tümünü Geri Aç' ile döndürebilirsin. Başlatılsın mı?"
+                )
+                .setPositiveButton("Evet, Hızlandır") { _, _ ->
+                    runAdbTask("Güvenli Hızlandırma") { onWait, onProg ->
+                        boosterManager.runSafeSonyDebloat(onWait, onProg).map { it.reportText }
+                    }
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+
+        btnBoosterRestoreAll.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("♻️ Tüm Paketleri Geri Aç?")
+                .setMessage("Daha önce uyutulan tüm Sony/Google uygulamaları ve animasyon ölçekleri fabrika haline geri açılacak.")
+                .setPositiveButton("Evet, Geri Aç") { _, _ ->
+                    runAdbTask("Geri Yükleme") { onWait, onProg ->
+                        boosterManager.restoreAllDebloatedPackages(onWait, onProg)
+                    }
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+
+        btnBoosterFreezeStockLauncher.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("🏠 Stok Google TV Launcher Yönetimi")
+                .setItems(
+                    arrayOf(
+                        "🔒 Stok Launcher'ı Dondur (Home tuşu anında Kumandan açar · ~80 MB RAM tasarrufu)",
+                        "♻️ Stok Launcher'ı Geri Aç"
+                    )
+                ) { _, which ->
+                    val freeze = which == 0
+                    runAdbTask("Launcher Güncelleme") { onWait, onProg ->
+                        boosterManager.setStockLauncherFrozen(freeze, onWait, onProg)
+                    }
+                }
+                .setNegativeButton("Vazgeç", null)
+                .show()
+        }
+
+        btnBoosterPartnerAndApps.setOnClickListener {
+            openPartnerAndAppsChecklist()
+        }
+    }
+
+    private fun refreshBoosterPanelStatus() {
+        val (freeMb, totalMb) = boosterManager.readRamMb()
+        val adbKeyOk = boosterManager.hasKeyPair()
+        val autoAccOk = AccessibilitySelfHealer.hasSecureSettingsPermission(this)
+        boosterRamAndAdbStatusText.text =
+            "Boş RAM: $freeMb / $totalMb MB  ·  ADB Anahtarı: ${if (adbKeyOk) "✅ Hazır" else "İlk eşleme bekleniyor"}  ·  " +
+            "Oto-Erişilebilirlik: ${if (autoAccOk) "✅ Aktif" else "Kapalı"}"
+    }
+
+    private fun runAdbTask(
+        title: String,
+        block: suspend (onWaitAuth: () -> Unit, onProg: (String) -> Unit) -> Result<String>
+    ) {
+        if (boosterBusy) {
+            Toast.makeText(this, "Önceki ADB işlemi devam ediyor, bekleyin...", Toast.LENGTH_SHORT).show()
+            return
+        }
+        boosterBusy = true
+        boosterOutputText.text = "⏳ $title başlatılıyor..."
+
+        val onWaitAuth: () -> Unit = {
+            runOnUiThread {
+                boosterOutputText.text =
+                    "👀 TV ekranında 'USB/Ağ hata ayıklamaya izin verilsin mi?' penceresi çıktığında\n" +
+                    "'Bu bilgisayardan her zaman izin ver' kutucuğunu işaretleyip TAMAM'a basın!"
+                Toast.makeText(
+                    this,
+                    "👀 Ekrandaki 'Hata ayıklamaya izin ver' penceresine Tamam deyin!",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+        val onProgress: (String) -> Unit = { msg ->
+            runOnUiThread {
+                boosterOutputText.text = msg
+            }
+        }
+
+        lifecycleScope.launch {
+            val res = block(onWaitAuth, onProgress)
+            boosterBusy = false
+            res.fold(
+                onSuccess = { msg ->
+                    boosterOutputText.text = msg
+                    refreshBoosterPanelStatus()
+                    refreshStatusViews(
+                        ServiceBridge.configRepository.currentConfig(),
+                        ServiceBridge.configRepository.currentRules(),
+                        ServiceBridge.serviceConnected.value
+                    )
+                },
+                onFailure = { err ->
+                    val errText = "❌ $title başarısız:\n${err.message}\n\n" +
+                        "Kontrol Listesi:\n" +
+                        "1. TV Ayarlar → Cihaz Tercihleri → Hakkında → Yapı numarasına 7 kez basın\n" +
+                        "2. Geliştirici Seçenekleri → ADB Hata Ayıklama = AÇIK yapın\n" +
+                        "3. Ekranda çıkan onay kutusuna Tamam deyin."
+                    boosterOutputText.text = errText
+                    ServiceBridge.logger.log("SYS", "ADB hatası ($title): ${err.message}")
+                }
+            )
+        }
+    }
+
+    private fun openPartnerAndAppsChecklist() {
+        if (boosterBusy) return
+        boosterBusy = true
+        boosterOutputText.text = "⏳ Mevcut paket durumları TV'den okunuyor..."
+
+        lifecycleScope.launch {
+            val disabledRes = boosterManager.getDisabledPackagesSet {
+                runOnUiThread {
+                    boosterOutputText.text = "👀 Ekrandaki 'Hata ayıklamaya izin ver' uyarısına Tamam deyin!"
+                }
+            }
+            boosterBusy = false
+
+            disabledRes.fold(
+                onSuccess = { disabledSet ->
+                    val entries = SonyDebloatCatalog.PARTNER_KEY_ENTRIES +
+                        SonyDebloatCatalog.OPTIONAL_HEAVY_STREAMING_PACKAGES
+                    val labels = entries.map { "${it.label}\n(${it.packageName})" }.toTypedArray()
+                    val checked = BooleanArray(entries.size) { i ->
+                        entries[i].packageName in disabledSet
+                    }
+                    boosterOutputText.text = "Paket listesi yüklendi. İşaretliler şu an uyutulmuş durumda."
+
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("🎮 PartnerKey & Önyüklü Uygulamaları Seç")
+                        .setMultiChoiceItems(labels, checked) { _, idx, isChecked ->
+                            checked[idx] = isChecked
+                        }
+                        .setPositiveButton("Uygula (Seçilileri Uyut / İşaretsizleri Aç)") { _, _ ->
+                            val toFreeze = entries.indices
+                                .filter { checked[it] }
+                                .map { entries[it].packageName }
+                            val toEnable = entries.indices
+                                .filter { !checked[it] && entries[it].packageName in disabledSet }
+                                .map { entries[it].packageName }
+
+                            runAdbTask("Paket Durumları Güncelleme") { onWait, onProg ->
+                                val outParts = mutableListOf<String>()
+                                if (toFreeze.isNotEmpty()) {
+                                    val r1 = boosterManager.setPackagesFrozen(toFreeze, freeze = true, onWait, onProg)
+                                    r1.getOrNull()?.let { outParts.add(it) }
+                                }
+                                if (toEnable.isNotEmpty()) {
+                                    val r2 = boosterManager.setPackagesFrozen(toEnable, freeze = false, onWait, onProg)
+                                    r2.getOrNull()?.let { outParts.add(it) }
+                                }
+                                if (outParts.isEmpty()) {
+                                    Result.success("Değişiklik yapılmadı.")
+                                } else {
+                                    Result.success(outParts.joinToString("\n\n"))
+                                }
+                            }
+                        }
+                        .setNegativeButton("İptal", null)
+                        .show()
+                },
+                onFailure = { err ->
+                    boosterOutputText.text = "❌ Paket listesi okunamadı:\n${err.message}"
+                }
+            )
+        }
+    }
+
     private fun setupBrowserPanel() {
         btnBrowserOpenNow.setOnClickListener { ServiceBridge.openBrowser(null) }
         btnBrowserAddShortcut.setOnClickListener { showAddBookmarkDialog() }
@@ -425,7 +677,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun setupWebAndLogsPanel() {
+    private fun setupWebUsbAndLogsPanel() {
         btnToggleWebServer.setOnClickListener {
             ServiceBridge.configRepository.updateConfig {
                 it.copy(webServerEnabled = !it.webServerEnabled)
@@ -456,11 +708,130 @@ class MainActivity : AppCompatActivity() {
         btnRunOta.setOnClickListener { runOtaCheck(forceInstall = false) }
         btnForceOta.setOnClickListener { runOtaCheck(forceInstall = true) }
 
+        btnUsbInstallApk.setOnClickListener {
+            withReadStoragePermission { pickAndInstallApkFromUsb() }
+        }
+        btnUsbExportBackup.setOnClickListener {
+            exportBackupToUsbOrStorage()
+        }
+        btnUsbImportBackup.setOnClickListener {
+            withReadStoragePermission { pickAndImportBackupFromUsb() }
+        }
+
         findViewById<Button>(R.id.btnAddTestLog).setOnClickListener {
             ServiceBridge.logger.log("SYS", "Manuel test logu eklendi.")
         }
         findViewById<Button>(R.id.btnClearLogs).setOnClickListener {
             ServiceBridge.logger.clear()
+        }
+    }
+
+    private fun withReadStoragePermission(action: () -> Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            action()
+            return
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            action()
+        } else {
+            pendingStorageAction = action
+            storagePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    private fun pickAndInstallApkFromUsb() {
+        lifecycleScope.launch {
+            otaStatusText.text = "USB bellek ve depolama alanlarında .apk aranıyor..."
+            val files = withContext(Dispatchers.IO) {
+                UsbFlashHelper.findFiles(this@MainActivity, ".apk")
+            }
+            if (files.isEmpty()) {
+                otaStatusText.text = "USB bellek veya Download klasöründe .apk dosyası bulunamadı."
+                Toast.makeText(
+                    this@MainActivity,
+                    "USB belleğin ana klasörüne .apk koyup tekrar deneyin.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+            val labels = files.map { it.displayLabel }.toTypedArray()
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("💾 Kurulacak APK'yı Seçin")
+                .setItems(labels) { _, idx ->
+                    val chosen = files[idx]
+                    val res = OtaUpdater.triggerInstall(this@MainActivity, chosen.file, ServiceBridge.logger)
+                    otaStatusText.text = res.message
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+    }
+
+    private fun exportBackupToUsbOrStorage() {
+        lifecycleScope.launch {
+            val json = ServiceBridge.configRepository.exportBackupJson().toString(2)
+            val res = withContext(Dispatchers.IO) {
+                UsbFlashHelper.writeBackupToBestLocation(this@MainActivity, json)
+            }
+            res.fold(
+                onSuccess = { outFile ->
+                    otaStatusText.text = "✅ Yedek kaydedildi: ${outFile.absolutePath}"
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("💾 Yedek Kaydedildi")
+                        .setMessage("Tuş kuralları, site kısayolları ve tüm ayarlar kaydedildi:\n\n${outFile.absolutePath}")
+                        .setPositiveButton("Tamam", null)
+                        .show()
+                },
+                onFailure = { err ->
+                    otaStatusText.text = "❌ Yedek yazılamadı: ${err.message}"
+                }
+            )
+        }
+    }
+
+    private fun pickAndImportBackupFromUsb() {
+        lifecycleScope.launch {
+            otaStatusText.text = "USB bellek ve depolama alanlarında .json yedeği aranıyor..."
+            val files = withContext(Dispatchers.IO) {
+                UsbFlashHelper.findFiles(this@MainActivity, ".json")
+                    .filter { it.file.name.contains("kumandan", ignoreCase = true) || it.file.length() < 512 * 1024 }
+            }
+            if (files.isEmpty()) {
+                otaStatusText.text = "Geri yüklenecek kumandan-*.json yedek dosyası bulunamadı."
+                Toast.makeText(
+                    this@MainActivity,
+                    "USB bellekte kumandan yedek (.json) dosyası bulunamadı.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+            val labels = files.map { it.displayLabel }.toTypedArray()
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("📂 Geri Yüklenecek Yedeği Seçin")
+                .setItems(labels) { _, idx ->
+                    val chosen = files[idx]
+                    lifecycleScope.launch {
+                        val ok = withContext(Dispatchers.IO) {
+                            try {
+                                val text = chosen.file.readText(Charsets.UTF_8)
+                                ServiceBridge.configRepository.importBackupJson(JSONObject(text))
+                            } catch (_: Throwable) {
+                                false
+                            }
+                        }
+                        if (ok) {
+                            otaStatusText.text = "✅ Yedek geri yüklendi: ${chosen.file.name}"
+                            ServiceBridge.logger.log("SYS", "USB yedekten geri yüklendi: ${chosen.file.name}")
+                            Toast.makeText(this@MainActivity, "✅ Tüm ayarlar ve kurallar geri yüklendi.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            otaStatusText.text = "❌ Geçersiz yedek dosyası: ${chosen.file.name}"
+                        }
+                    }
+                }
+                .setNegativeButton("İptal", null)
+                .show()
         }
     }
 
@@ -520,7 +891,7 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             ServiceBridge.logger.entries.collectLatest {
-                if (currentTabIndex == 3) {
+                if (currentTabIndex == 4) {
                     logsTextView.text = ServiceBridge.logger.dumpPlainText()
                     logsScrollView.post { logsScrollView.scrollTo(0, logsTextView.bottom) }
                 }
@@ -541,6 +912,7 @@ class MainActivity : AppCompatActivity() {
         val enabledInSystem = isAccessibilityServiceEnabledInSystem()
         val accReady = serviceConnected || enabledInSystem
         val canInstall = OtaUpdater.canInstallPackages(this)
+        val autoHeal = AccessibilitySelfHealer.hasSecureSettingsPermission(this)
 
         statusTitleText.text = if (serviceConnected && canInstall) {
             "Kumandan Hazır & Aktif"
@@ -548,13 +920,13 @@ class MainActivity : AppCompatActivity() {
             "Durum & Kurulum Özeti"
         }
         statusSubtitleText.text = if (serviceConnected) {
-            "Erişilebilirlik bağlı. Sol menüden Tuş Yönetimi, Tarayıcı veya Güncelleme sekmelerine geçebilirsiniz."
+            "Erişilebilirlik bağlı. Sol menüden Tuş Yönetimi, TV Hızlandır (ADB), Tarayıcı veya Güncelleme sekmelerine geçebilirsiniz."
         } else {
-            "Tuş yakalama ve Home koruması için aşağıdaki 1. butondan Erişilebilirlik servisini açın."
+            "Tuş yakalama ve Home koruması için aşağıdaki 1. butondan Erişilebilirlik servisini açın (veya ADB Hızlandır'dan oto-yetki alın)."
         }
 
         val statusLabel = when {
-            serviceConnected -> "✅ AKTİF ve Bağlı"
+            serviceConnected -> if (autoHeal) "✅ AKTİF · Oto-Koruma Açık" else "✅ AKTİF ve Bağlı"
             enabledInSystem -> "⏳ Sistemde Açık (Bağlanıyor...)"
             else -> "❌ KAPALI — Lütfen aşağıdan açın"
         }
@@ -575,7 +947,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         statusInstallPermText.text =
-            "Uygulama Güncelleme İzni: ${if (canInstall) "✅ Verildi" else "⚠️ Verilmedi (OTA/Web güncellemesi için açın)"}"
+            "Uygulama Güncelleme İzni: ${if (canInstall) "✅ Verildi" else "⚠️ Verilmedi (OTA/USB APK için açın)"}"
         btnOpenInstallPerm.setBackgroundResource(
             if (canInstall) R.drawable.tv_btn_success_selector else R.drawable.tv_focus_selector
         )

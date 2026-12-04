@@ -32,6 +32,7 @@ import com.kumandan.tv.core.ConfigRepository
 import com.kumandan.tv.core.EmergencyResetTracker
 import com.kumandan.tv.core.LauncherGridKey
 import com.kumandan.tv.core.LauncherStateHelper
+import com.kumandan.tv.adb.AccessibilitySelfHealer
 import com.kumandan.tv.core.WebBookmark
 import com.kumandan.tv.network.LanWebServer
 import com.kumandan.tv.service.KumandanKeepAliveService
@@ -100,6 +101,7 @@ class LauncherActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        AccessibilitySelfHealer.ensureEnabledIfPermitted(this)
         launcherDateText.text = dateFormatter.format(Date())
     }
 
@@ -242,6 +244,10 @@ class LauncherActivity : AppCompatActivity() {
             true
         }
         btnLauncherRamClean.setOnClickListener { boostMemoryAndCleanBackground() }
+        btnLauncherRamClean.setOnLongClickListener {
+            openSettings(tabIndex = 2)
+            true
+        }
         btnLauncherSettings.setOnClickListener { openSettings(tabIndex = 0) }
         launcherServiceBadge.setOnClickListener { openSettings(tabIndex = 0) }
         btnLauncherTvSettings.setOnClickListener { TvSettingsNavigator.openSystemSettings(this) }
@@ -327,7 +333,7 @@ class LauncherActivity : AppCompatActivity() {
         val totalMb = (afterInfo.totalMem / (1024L * 1024L)).toInt()
         Toast.makeText(
             this,
-            "🧹 Bellek ferahlatıldı ($killedCount arka plan tarandı) · Boş RAM: $availMb / $totalMb MB",
+            "🧹 Bellek ferahlatıldı ($killedCount arka plan tarandı) · Boş RAM: $availMb / $totalMb MB\n(Derin hızlandırma/debloat için butona basılı tutun)",
             Toast.LENGTH_LONG
         ).show()
     }

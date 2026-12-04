@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingBottom="16dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Sony KD-55XF9005 Hızlandır &amp; Yerel ADB"
+            android:textColor="@color/text_primary"
+            android:textSize="22sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Telefon veya PC olmadan, doğrudan TV içinden gereksiz Sony/Google arka plan çöplerini uyutup (~500 MB RAM kazancı) arayüzü hızlandırır. HDMI, tuner, ayarlar ve WebView korunur; her işlem tek tuşla geri alınabilir."
+            android:textColor="@color/text_secondary"
+            android:textSize="13sp" />
+
+        <!-- Status Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/tv_card_bg"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/boosterRamAndAdbStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="ADB &amp; RAM Durumu: Kontrol ediliyor..."
+                android:textColor="@color/accent_cyan"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Button Row 1 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBoosterOpenDevOpts"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:text="1. Geliştirici Seçeneklerini Aç" />
+
+            <Button
+                android:id="@+id/btnBoosterConnectAdb"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="2. TV Üzerinden ADB Yetkisi Al" />
+        </LinearLayout>
+
+        <!-- Button Row 2 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBoosterRunSafeDebloat"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1.2"
+                android:text="🚀 Tek Tuş Hızlandır (~40 Çöpü Uyut)" />
+
+            <Button
+                android:id="@+id/btnBoosterRestoreAll"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="0.8"
+                android:text="♻️ Tümünü Geri Aç" />
+        </LinearLayout>
+
+        <!-- Button Row 3 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBoosterFreezeStockLauncher"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:text="🏠 Stok Google Launcher Dondur (0ms)" />
+
+            <Button
+                android:id="@+id/btnBoosterPartnerAndApps"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="🎮 PartnerKey / Amazon / Uygulama Uyut" />
+        </LinearLayout>
+
+        <!-- Output Card -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/tv_card_bg"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="İşlem Çıktısı &amp; RAM Raporu"
+                android:textColor="@color/text_primary"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/boosterOutputText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:fontFamily="monospace"
+                android:text="Geliştirici Seçenekleri -> ADB Hata Ayıklama açıkken 2. veya 3. butona basın. İlk seferde TV ekranında çıkan 'Hata ayıklamaya izin verilsin mi?' penceresine Tamam deyin."
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+    </LinearLayout>
+</ScrollView>

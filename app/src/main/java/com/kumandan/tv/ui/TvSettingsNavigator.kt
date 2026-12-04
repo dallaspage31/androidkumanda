@@ -99,6 +99,39 @@ object TvSettingsNavigator {
         return openFirstResolvable(context, candidates)
     }
 
+    fun openDeveloperOptions(context: Context): Boolean {
+        val candidates = listOf(
+            Intent().setComponent(
+                ComponentName(
+                    "com.android.tv.settings",
+                    "com.android.tv.settings.system.development.DevelopmentActivity"
+                )
+            ),
+            Intent().setComponent(
+                ComponentName(
+                    "com.android.tv.settings",
+                    "com.android.tv.settings.device.development.DevelopmentActivity"
+                )
+            ),
+            Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+        )
+        if (openFirstResolvable(context, candidates)) {
+            Toast.makeText(
+                context,
+                "ADB Hata Ayıklama seçeneğini AÇIK yapıp Kumandan'a dönün.",
+                Toast.LENGTH_LONG
+            ).show()
+            return true
+        }
+        openSystemSettings(context)
+        Toast.makeText(
+            context,
+            "Sony Yolu: Ayarlar → Cihaz Tercihleri → Geliştirici Seçenekleri → ADB Hata Ayıklama: AÇIK",
+            Toast.LENGTH_LONG
+        ).show()
+        return false
+    }
+
     fun openTvInputs(context: Context): Boolean {
         ServiceBridge.allowTvInputPass(30_000L)
         val candidates = listOf(

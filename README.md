@@ -1,6 +1,13 @@
-# Kumandan v3.0.0
+# Kumandan v3.1.0
 
-**Kumandan** (`dallaspage31/androidkumanda`), Sony Android TV (özellikle Sony RMF-TX310E kumandalı televizyonlar) için geliştirilmiş reklamsız medya tarayıcısı, ADB gerektirmeyen ana ekran (Launcher), gelişmiş kumanda tuş eşleyici ve yerel ağ (LAN) yönetim konsolu uygulamasıdır.
+**Kumandan** (`dallaspage31/androidkumanda`), Sony Android TV (özellikle Sony RMF-TX310E kumandalı televizyonlar) için geliştirilmiş reklamsız medya tarayıcısı, ADB gerektirmeyen ana ekran (Launcher), telefonsuz yerel ADB TV hızlandırıcı, gelişmiş kumanda tuş eşleyici ve yerel ağ (LAN) yönetim konsolu uygulamasıdır.
+
+## v3.1.0 Yenilikleri
+
+- **Telefonsuz On-TV Yerel ADB Motoru (`127.0.0.1:5555`):** Telefon veya bilgisayar bağlamadan, doğrudan TV üzerinden ADB yetkisi alarak sistem düzeyinde optimizasyon yapar.
+- **Tek Tuş Sony KD-55XF9005 Safe Debloat (~500 MB RAM Tasarrufu):** HDMI, tuner, ayarlar ve WebView bileşenlerini koruyarak ~40 gereksiz Sony/Google arka plan paketini uyutur; stok Google Launcher'ı dondurma (0ms geçiş) ve tüm işlemleri tek tuşla geri açma desteği sunar.
+- **Erişilebilirlik Oto-Koruma:** Kumandan Erişilebilirlik Servisi için yerel ADB üzerinden kesintisiz koruma sağlar.
+- **USB Flash APK & Yedekleme Desteği:** Telefon/ağ olmadan doğrudan TV'ye takılı USB bellekten APK kurma, ayarları USB'ye yedekleme ve USB'den geri yükleme imkânı sunar.
 
 ## Öne Çıkan Özellikler
 

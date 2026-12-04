@@ -31,7 +31,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="2dp"
-            android:text="v3.0.0 · Sony TV &amp; Launcher"
+            android:text="v3.1.0 · Sony TV &amp; Launcher"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
 
@@ -59,19 +59,27 @@
             android:text="2. Tuş Yönetimi" />
 
         <Button
+            android:id="@+id/navBoosterBtn"
+            style="@style/KumandanNavButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:text="3. 🚀 TV Hızlandır (ADB)" />
+
+        <Button
             android:id="@+id/navBrowserBtn"
             style="@style/KumandanNavButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="8dp"
-            android:text="3. Tarayıcı &amp; Kısayollar" />
+            android:text="4. Tarayıcı &amp; Kısayollar" />
 
         <Button
             android:id="@+id/navWebBtn"
             style="@style/KumandanNavButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="4. Güncelleme, Web &amp; Loglar" />
+            android:text="5. Güncelleme, USB &amp; Loglar" />
 
         <View
             android:layout_width="match_parent"
@@ -104,6 +112,11 @@
         <include
             android:id="@+id/panelButtons"
             layout="@layout/panel_buttons"
+            android:visibility="gone" />
+
+        <include
+            android:id="@+id/panelBooster"
+            layout="@layout/panel_booster"
             android:visibility="gone" />
 
         <include

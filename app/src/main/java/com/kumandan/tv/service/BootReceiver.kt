@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.kumandan.tv.adb.AccessibilitySelfHealer
 import com.kumandan.tv.network.OtaUpdater
 
 class BootReceiver : BroadcastReceiver() {
@@ -19,6 +20,7 @@ class BootReceiver : BroadcastReceiver() {
             action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED
         ) {
+            AccessibilitySelfHealer.ensureEnabledIfPermitted(context)
             if (ServiceBridge.isInitialized()) {
                 ServiceBridge.logger.log("SYS", "Sistem olayı algılandı ($action), servis başlatılıyor.")
             }
