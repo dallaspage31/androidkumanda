@@ -336,11 +336,13 @@ object AdBlockEngine {
             return false
         }
         val host = extractHost(lower)
+
+        // Never delay or break actual video/subtitle/demuxed audio segments
+        if (isMediaStreamUrl(lower) || lower.contains("/hls/") || lower.contains(".m4s?") || lower.contains(".ts?")) {
+            return isAdDomain(host)
+        }
+
         if (isAdOrBettingDomain(host)) return true
-
-        // Never break actual video/subtitle/audio segments
-        if (isMediaStreamUrl(lower)) return false
-
         return AD_PATH_HINTS.any { lower.contains(it) }
     }
 
@@ -449,8 +451,8 @@ object AdBlockEngine {
     """
 
     /**
-     * Android 9 (API 28) WebView compatible cosmetic ad blocker & overlay sweeper.
-     * Pure CSS3 selectors (no :has/:is/:where) + guarded DOM sweep preserving <video>/<iframe>.
+     * Android 9 (API 28) WebView compatible cosmetic ad blocker & bounded overlay sweeper.
+     * Pure CSS3 selectors (no :has/:is/:where) with zero continuous background JS timers during playback.
      */
     const val COSMETIC_HIDE_JS: String = """
         (function() {
@@ -476,6 +478,7 @@ object AdBlockEngine {
 
                 function sweepOverlays() {
                     try {
+                        if (document.fullscreenElement || document.webkitFullscreenElement) return;
                         var candidates = document.querySelectorAll('[class*="ad-overlay"], [class*="reklam"], [id*="reklam"], [class*="popup-ad"]');
                         for (var i = 0; i < candidates.length; i++) {
                             var c = candidates[i];
@@ -487,7 +490,7 @@ object AdBlockEngine {
                         var vw = window.innerWidth || document.documentElement.clientWidth || 1280;
                         var vh = window.innerHeight || document.documentElement.clientHeight || 720;
                         var all = document.body ? document.body.querySelectorAll('div, a, section, aside') : [];
-                        var limit = Math.min(all.length, 400);
+                        var limit = Math.min(all.length, 320);
                         for (var j = 0; j < limit; j++) {
                             var el = all[j];
                             if (el.querySelector('video, iframe, input, textarea, button')) continue;
@@ -509,25 +512,8 @@ object AdBlockEngine {
                 sweepOverlays();
                 if (!window.__kumandanSweeperStarted) {
                     window.__kumandanSweeperStarted = true;
-                    var runs = 0;
-                    var timer = setInterval(function() {
-                        runs++;
-                        sweepOverlays();
-                        if (runs >= 18) clearInterval(timer);
-                    }, 1100);
-
-                    if (typeof MutationObserver !== 'undefined') {
-                        var mutPending = false;
-                        var obs = new MutationObserver(function() {
-                            if (mutPending) return;
-                            mutPending = true;
-                            setTimeout(function() {
-                                mutPending = false;
-                                sweepOverlays();
-                            }, 500);
-                        });
-                        obs.observe(document.documentElement, { childList: true, subtree: true });
-                    }
+                    setTimeout(sweepOverlays, 1400);
+                    setTimeout(sweepOverlays, 3200);
                 }
             } catch (e) {}
         })();

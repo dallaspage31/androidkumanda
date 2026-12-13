@@ -2,20 +2,26 @@
 <selector xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:state_focused="true">
         <shape android:shape="rectangle">
-            <solid android:color="#0E7490" />
+            <gradient
+                android:angle="135"
+                android:endColor="#0F3A5F"
+                android:startColor="#0E7490" />
             <stroke android:width="3dp" android:color="#38BDF8" />
-            <corners android:radius="10dp" />
+            <corners android:radius="12dp" />
         </shape>
     </item>
     <item android:state_selected="true">
         <layer-list>
             <item>
                 <shape android:shape="rectangle">
-                    <solid android:color="#1E293B" />
-                    <corners android:radius="10dp" />
+                    <gradient
+                        android:angle="135"
+                        android:endColor="#162238"
+                        android:startColor="#1E2D4A" />
+                    <corners android:radius="12dp" />
                 </shape>
             </item>
-            <item android:width="4dp" android:gravity="start|fill_vertical" android:top="6dp" android:bottom="6dp" android:left="4dp">
+            <item android:width="4dp" android:gravity="start|fill_vertical" android:top="7dp" android:bottom="7dp" android:left="5dp">
                 <shape android:shape="rectangle">
                     <solid android:color="#38BDF8" />
                     <corners android:radius="2dp" />
@@ -25,8 +31,8 @@
     </item>
     <item>
         <shape android:shape="rectangle">
-            <solid android:color="#111827" />
-            <corners android:radius="10dp" />
+            <solid android:color="#0D1322" />
+            <corners android:radius="12dp" />
         </shape>
     </item>
 </selector>

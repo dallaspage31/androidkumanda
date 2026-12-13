@@ -184,4 +184,31 @@ class AdBlockEngineTest {
         assertEquals("example.com", AdBlockEngine.registrableRoot("sub.m.example.com"))
         assertEquals("site.com.tr", AdBlockEngine.registrableRoot("cdn.site.com.tr"))
     }
+
+    @Test
+    fun demuxedHlsSegmentsFastPathCleanlyAndCosmeticJsHasNoContinuousObservers() {
+        assertFalse(
+            AdBlockEngine.shouldBlockRequest(
+                "https://cdn-tr.hdfilmcehennemi.mobi/hls/audio_tr/seg-12.ts?token=abc&vast=0",
+                adBlockEnabled = true
+            )
+        )
+        assertFalse(
+            AdBlockEngine.shouldBlockRequest(
+                "https://stream.vidcdn.example/master/track_v1/chunk-44.m4s?sig=1",
+                adBlockEnabled = true
+            )
+        )
+        assertTrue(
+            AdBlockEngine.shouldBlockRequest(
+                "https://doubleclick.net/hls/ad-seg-1.ts",
+                adBlockEnabled = true
+            )
+        )
+
+        val cosmeticJs = AdBlockEngine.COSMETIC_HIDE_JS
+        assertFalse("Must not use heavy MutationObserver", cosmeticJs.contains("MutationObserver"))
+        assertFalse("Must not poll continuously with setInterval", cosmeticJs.contains("setInterval"))
+        assertTrue("Must skip scanning when document.fullscreenElement is active", cosmeticJs.contains("fullscreenElement"))
+    }
 }

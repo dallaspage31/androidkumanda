@@ -1,6 +1,7 @@
 package com.kumandan.tv.ui
 
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -9,6 +10,7 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 import com.kumandan.tv.R
 import com.kumandan.tv.browser.AdBlockEngine
+import com.kumandan.tv.core.ConfigJsonCodec
 import com.kumandan.tv.core.WebBookmark
 
 class BookmarkAdapter(
@@ -58,6 +60,7 @@ class BookmarkAdapter(
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+        val density = holder.itemView.resources.displayMetrics.density.coerceAtLeast(1f)
         holder.itemView.animate().cancel()
         val initialScale = if (holder.itemView.isFocused) 1.04f else 1.0f
         holder.itemView.scaleX = initialScale
@@ -68,14 +71,15 @@ class BookmarkAdapter(
             v.animate()
                 .scaleX(if (hasFocus) 1.04f else 1.0f)
                 .scaleY(if (hasFocus) 1.04f else 1.0f)
-                .setDuration(100L)
+                .setDuration(110L)
                 .start()
         }
 
         if (showAddCard && position == items.size) {
-            holder.accentBar.setBackgroundColor(Color.parseColor("#22C55E"))
-            holder.titleText.text = "+ Kısayol Ekle"
-            holder.urlText.text = "Yeni web sitesi ekle"
+            holder.badgeText.text = "+"
+            holder.badgeText.background = badgeBackground(Color.parseColor("#22C55E"), density)
+            holder.titleText.text = "Kısayol Ekle"
+            holder.urlText.text = "Yeni web sitesi"
             holder.itemView.setOnClickListener { onAddClick() }
             holder.itemView.setOnLongClickListener {
                 onAddClick()
@@ -90,7 +94,8 @@ class BookmarkAdapter(
         } catch (_: Throwable) {
             Color.parseColor("#38BDF8")
         }
-        holder.accentBar.setBackgroundColor(parsedColor)
+        holder.badgeText.text = ConfigJsonCodec.monogramForTitle(bm.title)
+        holder.badgeText.background = badgeBackground(parsedColor, density)
         holder.titleText.text = bm.title
         holder.urlText.text = AdBlockEngine.extractHost(bm.url) ?: bm.url
         holder.itemView.setOnClickListener { onBookmarkClick(bm) }
@@ -100,8 +105,22 @@ class BookmarkAdapter(
         }
     }
 
+    private fun badgeBackground(accentColor: Int, density: Float): GradientDrawable {
+        val fill = Color.argb(
+            48,
+            Color.red(accentColor),
+            Color.green(accentColor),
+            Color.blue(accentColor)
+        )
+        return GradientDrawable().apply {
+            setColor(fill)
+            cornerRadius = 11f * density
+            setStroke((1.5f * density).toInt(), accentColor)
+        }
+    }
+
     class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-        val accentBar: View = view.findViewById(R.id.bookmarkAccentBar)
+        val badgeText: TextView = view.findViewById(R.id.bookmarkBadgeText)
         val titleText: TextView = view.findViewById(R.id.bookmarkTitleText)
         val urlText: TextView = view.findViewById(R.id.bookmarkUrlText)
     }

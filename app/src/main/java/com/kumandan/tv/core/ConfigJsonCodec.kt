@@ -194,4 +194,101 @@ object ConfigJsonCodec {
         }
         return arr
     }
+
+    // ---------------------------------------------------------------- Watch History & Monograms
+
+    fun parseWatchHistoryArray(arr: JSONArray): List<WatchHistoryItem> {
+        return buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = obj.optString("url").trim()
+                if (url.isBlank()) continue
+                add(
+                    WatchHistoryItem(
+                        url = normalizeUrl(url),
+                        title = obj.optString("title", url).ifBlank { url },
+                        siteName = obj.optString("siteName", "").ifBlank { "Web" },
+                        updatedAtMs = obj.optLong("updatedAtMs", 0L)
+                    )
+                )
+            }
+        }
+    }
+
+    fun watchHistoryToJsonArray(list: List<WatchHistoryItem>): JSONArray {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(
+                JSONObject().apply {
+                    put("url", item.url)
+                    put("title", item.title)
+                    put("siteName", item.siteName)
+                    put("updatedAtMs", item.updatedAtMs)
+                }
+            )
+        }
+        return arr
+    }
+
+    fun shouldRecordWatchHistory(url: String, pageTitle: String?): Boolean {
+        val trimmed = url.trim()
+        val lower = trimmed.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) return false
+
+        val afterScheme = lower.substringAfter("://")
+        val host = afterScheme.substringBefore('/').substringBefore('?').substringBefore(':')
+        if (host.isEmpty()) return false
+
+        val searchHosts = listOf("google.", "bing.", "yandex.", "duckduckgo.", "yahoo.")
+        if (searchHosts.any { host.contains(it) }) return false
+
+        val pathAndQuery = afterScheme.substringAfter('/', "")
+        val cleanPath = pathAndQuery.substringBefore('?').substringBefore('#').trim('/')
+        if (cleanPath.length < 4) return false
+
+        val lowerPath = "/$cleanPath"
+        if (lowerPath.startsWith("/arama") || lowerPath.startsWith("/search") || lowerPath.contains("filmara.php")) {
+            return false
+        }
+        if (pathAndQuery.contains("?s=") || pathAndQuery.contains("&s=") || pathAndQuery.contains("?q=")) {
+            return false
+        }
+        if (cleanPath.endsWith(".css") || cleanPath.endsWith(".js") || cleanPath.endsWith(".png") || cleanPath.endsWith(".jpg")) {
+            return false
+        }
+
+        val titleLower = pageTitle.orEmpty().trim().lowercase()
+        if (titleLower.contains("just a moment") ||
+            titleLower.contains("bir dakika") ||
+            titleLower.contains("attention required") ||
+            titleLower.contains("access denied")
+        ) {
+            return false
+        }
+        return true
+    }
+
+    fun monogramForTitle(title: String): String {
+        val clean = title.substringBefore('(').trim()
+        if (clean.isEmpty()) return "TV"
+        val lower = clean.lowercase()
+        return when {
+            lower.contains("hdfilmcehennemi") -> "HC"
+            lower.contains("filmmakinesi") -> "FM"
+            lower.contains("hdfilmizle") -> "HI"
+            lower.contains("jetfilm") -> "JF"
+            lower.contains("dizibox") -> "DB"
+            lower.contains("dizipal") -> "DP"
+            lower.contains("dizigom") -> "DG"
+            lower.contains("ddizi") -> "DD"
+            else -> {
+                val words = clean.split(Regex("[\\s._-]+")).filter { it.isNotEmpty() }
+                if (words.size >= 2) {
+                    "${words[0].first().uppercaseChar()}${words[1].first().uppercaseChar()}"
+                } else {
+                    clean.take(2).uppercase()
+                }
+            }
+        }
+    }
 }

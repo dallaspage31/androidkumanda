@@ -45,6 +45,13 @@ data class WebBookmark(
     val colorHex: String = "#0EA5E9"
 )
 
+data class WatchHistoryItem(
+    val url: String,
+    val title: String,
+    val siteName: String,
+    val updatedAtMs: Long
+)
+
 data class DetectedKeyEvent(
     val keyCode: Int,
     val scanCode: Int,

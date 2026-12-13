@@ -137,6 +137,32 @@
             android:layout_height="wrap_content"
             android:orientation="vertical">
 
+            <!-- Section 0: Continue Watching -->
+            <LinearLayout
+                android:id="@+id/launcherHistoryContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="14dp"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="▶️ İzlemeye Devam Et (OK basılı tut: Kaldır/Temizle)"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/launcherHistoryRv"
+                    android:layout_width="match_parent"
+                    android:layout_height="82dp"
+                    android:layout_marginTop="8dp"
+                    android:clipToPadding="false"
+                    android:descendantFocusability="afterDescendants" />
+            </LinearLayout>
+
             <!-- Section 1: Quick Web Shortcuts -->
             <TextView
                 android:layout_width="wrap_content"

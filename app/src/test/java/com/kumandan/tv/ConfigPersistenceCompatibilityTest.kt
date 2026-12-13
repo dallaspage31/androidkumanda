@@ -161,4 +161,40 @@ class ConfigPersistenceCompatibilityTest {
         assertFalse(urls.contains("https://dizipal2165.com"))
         assertTrue(urls.contains("https://ozel-arsiv.example.com"))
     }
+
+    @Test
+    fun watchHistoryCodecRoundTripsFiltersSearchesAndBuildsMonograms() {
+        val sample = listOf(
+            com.kumandan.tv.core.WatchHistoryItem(
+                url = "hdfilmcehennemi.nl/inception-izle-1080p",
+                title = "Inception (2010) 1080p izle",
+                siteName = "HDFilmCehennemi",
+                updatedAtMs = 1700000123000L
+            ),
+            com.kumandan.tv.core.WatchHistoryItem(
+                url = "https://filmmakinesi.to/film/interstellar",
+                title = "Interstellar izle",
+                siteName = "FilmMakinesi",
+                updatedAtMs = 1700000000000L
+            )
+        )
+        val encoded = ConfigJsonCodec.watchHistoryToJsonArray(sample)
+        val decoded = ConfigJsonCodec.parseWatchHistoryArray(encoded)
+        assertEquals(2, decoded.size)
+        assertEquals("https://hdfilmcehennemi.nl/inception-izle-1080p", decoded[0].url)
+        assertEquals("Inception (2010) 1080p izle", decoded[0].title)
+        assertEquals("FilmMakinesi", decoded[1].siteName)
+
+        // Should skip search engines, root homepages, and Cloudflare interstitial titles
+        assertFalse(ConfigJsonCodec.shouldRecordWatchHistory("https://www.google.com/search?q=matrix", "Google"))
+        assertFalse(ConfigJsonCodec.shouldRecordWatchHistory("https://www.hdfilmcehennemi.nl/", "HDFilmCehennemi"))
+        assertFalse(ConfigJsonCodec.shouldRecordWatchHistory("https://www.hdfilmcehennemi.nl/inception-izle", "Just a moment..."))
+        assertTrue(ConfigJsonCodec.shouldRecordWatchHistory("https://www.hdfilmcehennemi.nl/inception-izle", "Inception izle"))
+
+        assertEquals("HC", ConfigJsonCodec.monogramForTitle("HDFilmCehennemi"))
+        assertEquals("FM", ConfigJsonCodec.monogramForTitle("FilmMakinesi"))
+        assertEquals("HI", ConfigJsonCodec.monogramForTitle("HDFilmizle"))
+        assertEquals("MR", ConfigJsonCodec.monogramForTitle("Matrix Revolutions"))
+        assertEquals("IN", ConfigJsonCodec.monogramForTitle("Interstellar"))
+    }
 }

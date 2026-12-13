@@ -2,10 +2,15 @@ package com.kumandan.tv.browser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -39,15 +44,19 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kumandan.tv.R
 import com.kumandan.tv.core.AppConfig
+import com.kumandan.tv.core.ConfigJsonCodec
 import com.kumandan.tv.core.ConfigRepository
+import com.kumandan.tv.core.WatchHistoryItem
 import com.kumandan.tv.core.WebBookmark
 import com.kumandan.tv.keyboard.KeyboardSetupHelper
 import com.kumandan.tv.keyboard.VoiceCaptureActivity
 import com.kumandan.tv.service.ServiceBridge
 import com.kumandan.tv.ui.BookmarkAdapter
+import com.kumandan.tv.ui.WatchHistoryAdapter
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -124,16 +133,32 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var btnMaximizeVideo: Button
     private lateinit var btnBrowserMenu: Button
     private lateinit var btnUrlGo: Button
+    private lateinit var speedDialHistoryContainer: LinearLayout
+    private lateinit var speedDialHistoryRv: RecyclerView
 
     private lateinit var speedDialAdapter: BookmarkAdapter
+    private lateinit var speedDialHistoryAdapter: WatchHistoryAdapter
 
     private val uiHandler = Handler(Looper.getMainLooper())
     private val blockedCount = AtomicInteger(0)
     private var guardRefreshScheduled = false
 
+    private var audioManager: AudioManager? = null
+    private var mediaAudioFocusRequest: AudioFocusRequest? = null
+    private var hasAudioFocus: Boolean = false
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS) {
+            sendPlayerCommand("pause", showFeedback = false)
+        }
+    }
+
     private var customVideoView: View? = null
     private var customVideoCallback: WebChromeClient.CustomViewCallback? = null
     private var isCssVideoMaximized: Boolean = false
+    private var isInPageVideoControlActive: Boolean = false
+    private var isCinemaModeActive: Boolean = false
+    private var isDispatchingToWebViewPlayer: Boolean = false
+    private var pageFinishWatchRecordToken: Int = 0
     private var lastToastMs: Long = 0L
     private var lastInputPromptMs: Long = 0L
     private var lastErrorDialogMs: Long = 0L
@@ -155,6 +180,7 @@ class BrowserActivity : AppCompatActivity() {
     private var lastSmartFocusYRatio: Float = 0.45f
     private var lastSmartMoveMs: Long = 0L
     private var smartCenterLongPressFired: Boolean = false
+    private var playerCenterLongPressFired: Boolean = false
 
     private var lastHitTestMs: Long = 0L
     private var hitTestPending: Boolean = false
@@ -199,6 +225,21 @@ class BrowserActivity : AppCompatActivity() {
         if (browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
             smartCenterLongPressFired = true
             toggleNavMode(preservePosition = true)
+        }
+    }
+    private val playerCenterLongPressRunnable = Runnable {
+        if (isInPageVideoControlActive && customVideoView == null && browserSpeedDialPanel.visibility != View.VISIBLE) {
+            playerCenterLongPressFired = true
+            isInPageVideoControlActive = false
+            if (currentNavMode != AppConfig.NAV_MODE_CURSOR) {
+                ServiceBridge.configRepository.updateConfig {
+                    it.copy(browserNavMode = AppConfig.NAV_MODE_CURSOR)
+                }
+            }
+            cursorLayout.cursorEnabled = true
+            cursorLayout.setCursorByRatio(lastSmartFocusXRatio, lastSmartFocusYRatio)
+            cursorLayout.requestFocus()
+            showModeHud("🎯 İmleç Video Üzerinde Açık (Basılı OK: Akıllı Odak)")
         }
     }
     private val hitTestRunnable = Runnable {
@@ -251,15 +292,24 @@ class BrowserActivity : AppCompatActivity() {
         super.onResume()
         webView.onResume()
         ServiceBridge.registerBrowserBridge(remoteBridge)
+        if (browserSpeedDialPanel.visibility != View.VISIBLE) {
+            requestMediaAudioFocus()
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     override fun onPause() {
         ServiceBridge.unregisterBrowserBridge(remoteBridge)
+        abandonMediaAudioFocus()
+        if (customVideoView == null) {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         webView.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        abandonMediaAudioFocus()
         activeInputDialog?.dismiss()
         activeInputDialog = null
         voiceTargetEditRef = null
@@ -268,6 +318,7 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
         browserMainContainer = findViewById(R.id.browserMainContainer)
         browserToolbar = findViewById(R.id.browserToolbar)
         fullscreenCursorLayout = findViewById(R.id.fullscreenCursorLayout)
@@ -280,6 +331,8 @@ class BrowserActivity : AppCompatActivity() {
         browserSpeedDialPanel = findViewById(R.id.browserSpeedDialPanel)
         browserWebHintText = findViewById(R.id.browserWebHintText)
         browserModeHudBadge = findViewById(R.id.browserModeHudBadge)
+        speedDialHistoryContainer = findViewById(R.id.speedDialHistoryContainer)
+        speedDialHistoryRv = findViewById(R.id.speedDialHistoryRv)
 
         blockedRedirectBar = findViewById(R.id.blockedRedirectBar)
         blockedRedirectText = findViewById(R.id.blockedRedirectText)
@@ -306,10 +359,22 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun handleBackNavigation() {
         if (hideFullscreenVideo()) return
-        if (isCssVideoMaximized) {
-            isCssVideoMaximized = false
-            webView.evaluateJavascript(AdBlockEngine.EXIT_MAXIMIZE_VIDEO_JS, null)
-            showModeHud("Video penceresi küçültüldü")
+        if (isInPageVideoControlActive || isCinemaModeActive || isCssVideoMaximized) {
+            val wasCinema = isCinemaModeActive || isCssVideoMaximized
+            val wasVideoControl = isInPageVideoControlActive
+            isInPageVideoControlActive = false
+            if (wasCinema) {
+                exitCinemaMode(showHud = true)
+            } else if (wasVideoControl) {
+                focusContentArea()
+                showModeHud("🎮 Sayfa Gezinmesine Dönüldü")
+            }
+            return
+        }
+        if (browserToolbar.visibility != View.VISIBLE && browserSpeedDialPanel.visibility != View.VISIBLE) {
+            browserToolbar.visibility = View.VISIBLE
+            focusContentArea()
+            showModeHud("Araç çubuğu gösterildi")
             return
         }
         if (blockedRedirectBar.visibility == View.VISIBLE) {
@@ -362,8 +427,11 @@ class BrowserActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun setupWebView() {
         webView.setBackgroundColor(Color.parseColor("#0B0F17"))
-        webView.isFocusable = false
-        webView.isFocusableInTouchMode = false
+        webView.isFocusable = true
+        webView.isFocusableInTouchMode = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+        }
 
         val settings = webView.settings
         settings.javaScriptEnabled = true
@@ -457,6 +525,7 @@ class BrowserActivity : AppCompatActivity() {
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 isCssVideoMaximized = false
+                isInPageVideoControlActive = false
                 if (!url.isNullOrBlank() && url != "about:blank" && !browserUrlEdit.hasFocus()) {
                     browserUrlEdit.setText(url)
                 }
@@ -474,6 +543,13 @@ class BrowserActivity : AppCompatActivity() {
                         browserUrlEdit.setText(url)
                     }
                     checkMirrorBookmarkSwitch(url)
+                    val token = ++pageFinishWatchRecordToken
+                    recordCurrentPageWatchHistory()
+                    uiHandler.postDelayed({
+                        if (!isFinishing && !isDestroyed && token == pageFinishWatchRecordToken) {
+                            recordCurrentPageWatchHistory()
+                        }
+                    }, 2500L)
                 }
                 val curCfg = ServiceBridge.configRepository.currentConfig()
                 if (view != null) {
@@ -536,11 +612,16 @@ class BrowserActivity : AppCompatActivity() {
                 }
                 customVideoView = view
                 customVideoCallback = callback
+                isInPageVideoControlActive = false
                 cursorLayout.cursorEnabled = false
                 fullscreenCursorLayout.cursorEnabled = false
                 hideBanner()
+                recordCurrentPageWatchHistory()
+                requestMediaAudioFocus()
 
-                browserMainContainer.visibility = View.GONE
+                // Keep browserMainContainer VISIBLE underneath opaque fullscreenCursorLayout so Chromium
+                // does not mark document.hidden=true and throttle demuxed HLS audio timers.
+                browserMainContainer.visibility = View.VISIBLE
                 fullscreenCursorLayout.visibility = View.VISIBLE
                 fullscreenVideoContainer.addView(
                     view,
@@ -549,7 +630,7 @@ class BrowserActivity : AppCompatActivity() {
                         FrameLayout.LayoutParams.MATCH_PARENT
                     )
                 )
-                fullscreenCursorLayout.requestFocus()
+                webView.requestFocus()
                 window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 @Suppress("DEPRECATION")
                 window.decorView.systemUiVisibility = (
@@ -557,7 +638,7 @@ class BrowserActivity : AppCompatActivity() {
                         View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
                         View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                     )
-                showFullscreenHint("Tam Ekran · Geri: Çık · Menü: İmleç Aç/Kapat · OK: Oynat/Duraklat")
+                showFullscreenHint("Tam Ekran · OK: Oynat/Duraklat · ◀/▶: ±10 sn · Menü: İmleç · Geri: Çık")
             }
 
             override fun onHideCustomView() {
@@ -733,9 +814,10 @@ class BrowserActivity : AppCompatActivity() {
         customVideoCallback = null
         applyNavModeUi(currentNavMode, resetSmartFocus = false)
         if (browserSpeedDialPanel.visibility != View.VISIBLE) {
-            cursorLayout.requestFocus()
+            focusContentArea()
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
-        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
         return true
@@ -920,7 +1002,7 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
         btnMaximizeVideo.setOnClickListener {
-            toggleMaximizeVideo()
+            toggleCinemaMode()
         }
         btnBrowserMenu.setOnClickListener {
             showBrowserToolsMenu()
@@ -930,20 +1012,147 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun toggleMaximizeVideo() {
+    private fun toggleCinemaMode() {
         if (browserSpeedDialPanel.visibility == View.VISIBLE) {
             showThrottledToast("Önce bir video sayfası açın.")
             return
         }
+        if (isCinemaModeActive || isCssVideoMaximized) {
+            exitCinemaMode(showHud = true)
+            return
+        }
+        isCinemaModeActive = true
+        browserToolbar.visibility = View.GONE
+        trimBackgroundMemoryForCinema()
+
         webView.evaluateJavascript(AdBlockEngine.MAXIMIZE_VIDEO_JS) { res ->
             val mode = BrowserSmartNav.unwrapJsString(res)
             isCssVideoMaximized = (mode == "css")
-            when (mode) {
-                "css" -> showModeHud("Video büyütüldü (Geri tuşu ile çık)")
-                "restored" -> showModeHud("Video penceresi küçültüldü")
-                "none" -> showThrottledToast("Sayfada oynatılan video veya oynatıcı çerçevesi bulunamadı.")
+            if (mode == "none") {
+                webView.evaluateJavascript(
+                    "(function(){ return window.__kumandanFocusAndActivatePlayer ? window.__kumandanFocusAndActivatePlayer() : JSON.stringify({action:'none'}); })();"
+                ) { focusRes ->
+                    val parsed = BrowserSmartNav.parseActivateResult(focusRes)
+                    if (parsed.isPlayer) {
+                        lastSmartFocusXRatio = parsed.xRatio
+                        lastSmartFocusYRatio = parsed.yRatio
+                        cursorLayout.dispatchTapAtRatio(webView, parsed.xRatio, parsed.yRatio)
+                        webView.requestFocus()
+                        isInPageVideoControlActive = true
+                        sendPlayerCommand("fs", showFeedback = false)
+                        showModeHud("⚡ Sinema Modu · OK: Oynat/Duraklat · ◀/▶: ±10 sn · Geri: Çık")
+                    } else {
+                        isCinemaModeActive = false
+                        browserToolbar.visibility = View.VISIBLE
+                        showThrottledToast("Sayfada oynatılan video veya oynatıcı çerçevesi bulunamadı.")
+                    }
+                }
+            } else {
+                webView.requestFocus()
+                isInPageVideoControlActive = true
+                showModeHud("⚡ Sinema Modu · OK: Oynat/Duraklat · ◀/▶: ±10 sn · Geri: Çık")
             }
         }
+    }
+
+    private fun exitCinemaMode(showHud: Boolean) {
+        isCinemaModeActive = false
+        isInPageVideoControlActive = false
+        if (isCssVideoMaximized) {
+            isCssVideoMaximized = false
+            webView.evaluateJavascript(AdBlockEngine.EXIT_MAXIMIZE_VIDEO_JS, null)
+        }
+        if (browserSpeedDialPanel.visibility != View.VISIBLE) {
+            browserToolbar.visibility = View.VISIBLE
+            focusContentArea()
+        }
+        if (showHud) {
+            showModeHud("Sinema Modu kapatıldı")
+        }
+    }
+
+    private fun trimBackgroundMemoryForCinema() {
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return@launch
+                @Suppress("DEPRECATION")
+                val apps = packageManager.getInstalledApplications(0)
+                for (ai in apps) {
+                    val pkg = ai.packageName ?: continue
+                    if (pkg == packageName || pkg == "com.android.systemui" || pkg.contains("webview")) continue
+                    try {
+                        am.killBackgroundProcesses(pkg)
+                    } catch (_: Throwable) {
+                    }
+                }
+            } catch (_: Throwable) {
+            }
+        }
+    }
+
+    private fun requestMediaAudioFocus() {
+        if (hasAudioFocus) return
+        val am = audioManager ?: return
+        try {
+            val granted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = mediaAudioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                            .build()
+                    )
+                    .setWillPauseWhenDucked(false)
+                    .setOnAudioFocusChangeListener(audioFocusListener)
+                    .build().also { mediaAudioFocusRequest = it }
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    audioFocusListener,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN
+                )
+            }
+            hasAudioFocus = (granted == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun abandonMediaAudioFocus() {
+        if (!hasAudioFocus) return
+        val am = audioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                mediaAudioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(audioFocusListener)
+            }
+        } catch (_: Throwable) {
+        }
+        hasAudioFocus = false
+    }
+
+    private fun recordCurrentPageWatchHistory() {
+        val currentUrl = webView.url ?: lastMainPageUrl ?: return
+        val pageTitle = webView.title?.trim()
+        if (!ConfigJsonCodec.shouldRecordWatchHistory(currentUrl, pageTitle)) return
+
+        val host = AdBlockEngine.extractHost(currentUrl) ?: "Web"
+        val bmSite = lastLaunchedBookmarkId?.let { id ->
+            ServiceBridge.configRepository.currentBookmarks().firstOrNull { it.id == id }?.title
+        }
+        val siteName = bmSite ?: host.removePrefix("www.").substringBefore('.')
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
+        val displayTitle = pageTitle
+            ?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }
+            ?: host
+        ServiceBridge.configRepository.recordWatchHistory(
+            url = currentUrl,
+            title = displayTitle,
+            siteName = siteName
+        )
     }
 
     private fun toggleNavMode(preservePosition: Boolean) {
@@ -990,7 +1199,7 @@ class BrowserActivity : AppCompatActivity() {
             "Serbest İmleç"
         }
         val items = arrayOf(
-            "🎬 Videoyu Tam Ekran Yap / Küçült",
+            "⚡ Sinema Modu / Tam Ekran",
             "🎮 Kumanda Gezinme Modunu Değiştir ($navName)",
             "🎤 Sesle Film / Dizi Ara",
             "⌨️ Sayfa İçi Metin / Arama Yaz",
@@ -1004,7 +1213,7 @@ class BrowserActivity : AppCompatActivity() {
             .setTitle("Tarayıcı Araçları")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> toggleMaximizeVideo()
+                    0 -> toggleCinemaMode()
                     1 -> toggleNavMode(preservePosition = true)
                     2 -> launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
                     3 -> showWebInputDialog("", "", "text")
@@ -1051,6 +1260,18 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun setupSpeedDial() {
+        speedDialHistoryAdapter = WatchHistoryAdapter(
+            onItemClick = { item ->
+                lastLaunchedBookmarkId = null
+                loadInput(item.url)
+            },
+            onItemLongClick = { item -> showWatchHistoryDialog(item) }
+        )
+        speedDialHistoryRv.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        speedDialHistoryRv.adapter = speedDialHistoryAdapter
+        speedDialHistoryRv.itemAnimator = null
+        speedDialHistoryRv.nextFocusDownId = R.id.speedDialRecyclerView
+
         speedDialAdapter = BookmarkAdapter(
             showAddCard = false,
             onBookmarkClick = { bm ->
@@ -1072,6 +1293,35 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
+    private fun showWatchHistoryDialog(item: WatchHistoryItem) {
+        AlertDialog.Builder(this)
+            .setTitle(item.title)
+            .setItems(
+                arrayOf(
+                    "▶️ Kaldığım Yerden Aç",
+                    "🗑️ Listeden Kaldır",
+                    "🧹 Tüm Geçmişi Temizle"
+                )
+            ) { _, which ->
+                when (which) {
+                    0 -> {
+                        lastLaunchedBookmarkId = null
+                        loadInput(item.url)
+                    }
+                    1 -> {
+                        ServiceBridge.configRepository.removeWatchHistory(item.url)
+                        Toast.makeText(this, "İzleme geçmişinden kaldırıldı.", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> {
+                        ServiceBridge.configRepository.clearWatchHistory()
+                        Toast.makeText(this, "Tüm izleme geçmişi temizlendi.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
     private fun observeBrowserConfig() {
         lifecycleScope.launch {
             ServiceBridge.configRepository.config.collectLatest { cfg ->
@@ -1082,6 +1332,12 @@ class BrowserActivity : AppCompatActivity() {
                 currentNavMode = cfg.browserNavMode
                 applyNavModeUi(cfg.browserNavMode, resetSmartFocus = navChanged)
                 refreshGuardButtons()
+            }
+        }
+        lifecycleScope.launch {
+            ServiceBridge.configRepository.watchHistory.collectLatest { history ->
+                speedDialHistoryAdapter.submitList(history)
+                speedDialHistoryContainer.visibility = if (history.isEmpty()) View.GONE else View.VISIBLE
             }
         }
         lifecycleScope.launch {
@@ -1141,12 +1397,24 @@ class BrowserActivity : AppCompatActivity() {
     private fun showSpeedDial(visible: Boolean) {
         browserSpeedDialPanel.visibility = if (visible) View.VISIBLE else View.GONE
         if (visible) {
-            isCssVideoMaximized = false
+            isInPageVideoControlActive = false
+            if (isCinemaModeActive || isCssVideoMaximized) {
+                exitCinemaMode(showHud = false)
+            }
+            browserToolbar.visibility = View.VISIBLE
             cursorLayout.cursorEnabled = false
             hideBanner()
-            findViewById<RecyclerView>(R.id.speedDialRecyclerView).requestFocus()
+            abandonMediaAudioFocus()
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (speedDialHistoryContainer.visibility == View.VISIBLE) {
+                speedDialHistoryRv.requestFocus()
+            } else {
+                findViewById<RecyclerView>(R.id.speedDialRecyclerView).requestFocus()
+            }
         } else {
             hideKeyboard(browserUrlEdit)
+            requestMediaAudioFocus()
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             focusContentArea()
         }
     }
@@ -1193,18 +1461,66 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
-    private fun toggleHtml5VideoPlayPause() {
-        runVideoJs("if (v.paused) { v.play(); } else { v.pause(); }")
-        if (customVideoView != null) {
-            showFullscreenHint("⏯️ Oynat / Duraklat")
-        } else {
-            showModeHud("⏯️ Oynat / Duraklat")
+    private fun sendPlayerCommand(cmd: String, showFeedback: Boolean = true) {
+        webView.evaluateJavascript(BrowserSmartNav.buildHybridPlayerCommandJs(cmd)) { res ->
+            val mode = BrowserSmartNav.unwrapJsString(res)
+            if (mode == "iframe" ||
+                (mode == "none" && (customVideoView != null || isInPageVideoControlActive || isCinemaModeActive))
+            ) {
+                dispatchPlayerKeyToWebView(cmd)
+            } else if (mode == "none" &&
+                (cmd == "toggle" || cmd == "play") &&
+                browserSpeedDialPanel.visibility != View.VISIBLE &&
+                customVideoView == null
+            ) {
+                webView.evaluateJavascript(
+                    "(function(){ return window.__kumandanFocusAndActivatePlayer ? window.__kumandanFocusAndActivatePlayer() : JSON.stringify({action:'none'}); })();"
+                ) { focusRes ->
+                    val parsed = BrowserSmartNav.parseActivateResult(focusRes)
+                    if (parsed.isPlayer) {
+                        lastSmartFocusXRatio = parsed.xRatio
+                        lastSmartFocusYRatio = parsed.yRatio
+                        cursorLayout.dispatchTapAtRatio(webView, parsed.xRatio, parsed.yRatio)
+                        webView.requestFocus()
+                        isInPageVideoControlActive = true
+                    }
+                }
+            }
+            if (showFeedback) {
+                val hudText = when (cmd) {
+                    "toggle" -> "⏯️ Oynat / Duraklat"
+                    "play" -> "▶️ Oynat"
+                    "pause" -> "⏸️ Duraklat"
+                    "fwd" -> "⏩ +10 sn"
+                    "rwd" -> "⏪ -10 sn"
+                    else -> null
+                }
+                if (hudText != null) {
+                    if (customVideoView != null) showFullscreenHint(hudText) else showModeHud(hudText)
+                }
+            }
         }
     }
 
-    private fun runVideoJs(body: String) {
-        val js = "(function(){try{var v=document.querySelector('video');if(v){$body}}catch(e){}})();"
-        webView.evaluateJavascript(js, null)
+    private fun dispatchPlayerKeyToWebView(cmd: String) {
+        val keyCode = when (cmd) {
+            "toggle", "play", "pause" -> KeyEvent.KEYCODE_SPACE
+            "fwd" -> KeyEvent.KEYCODE_DPAD_RIGHT
+            "rwd" -> KeyEvent.KEYCODE_DPAD_LEFT
+            "fs" -> KeyEvent.KEYCODE_F
+            else -> return
+        }
+        isDispatchingToWebViewPlayer = true
+        try {
+            if (customVideoView == null || !fullscreenCursorLayout.cursorEnabled) {
+                webView.requestFocus()
+            }
+            val now = SystemClock.uptimeMillis()
+            webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+            webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+        } finally {
+            isDispatchingToWebViewPlayer = false
+        }
     }
 
     private fun moveSmartFocus(dir: String) {
@@ -1215,9 +1531,21 @@ class BrowserActivity : AppCompatActivity() {
                 BrowserSmartNav.MoveStatus.MOVED -> {
                     lastSmartFocusXRatio = parsed.xRatio
                     lastSmartFocusYRatio = parsed.yRatio
+                    if (parsed.isPlayer) {
+                        showModeHud("🎬 Oynatıcı Odaklı · OK: Başlat & Video Kontrolü")
+                    }
+                }
+                BrowserSmartNav.MoveStatus.SCROLLED_DOWN -> {
+                    if (dir == "down" && browserToolbar.visibility == View.VISIBLE && !isCinemaModeActive) {
+                        browserToolbar.visibility = View.GONE
+                        showModeHud("Tam Sayfa · Yukarı / Menü: Çubuğu Göster")
+                    }
                 }
                 BrowserSmartNav.MoveStatus.TOP_EDGE -> {
                     if (dir == "up") {
+                        if (browserToolbar.visibility != View.VISIBLE) {
+                            browserToolbar.visibility = View.VISIBLE
+                        }
                         btnUrlGo.requestFocus()
                     }
                 }
@@ -1234,13 +1562,24 @@ class BrowserActivity : AppCompatActivity() {
             lastSmartFocusYRatio = parsed.yRatio
             when (parsed.action) {
                 "input" -> showWebInputDialog(parsed.value, parsed.hint, parsed.inputType)
-                "tap" -> cursorLayout.dispatchTapAtRatio(webView, parsed.xRatio, parsed.yRatio)
+                "tap" -> {
+                    cursorLayout.dispatchTapAtRatio(webView, parsed.xRatio, parsed.yRatio)
+                    if (parsed.isPlayer) {
+                        webView.requestFocus()
+                        isInPageVideoControlActive = true
+                        showModeHud("🎬 Video Kontrolü Aktif · OK: Oynat/Duraklat · ◀/▶: ±10 sn · Geri: Çık")
+                    }
+                }
                 else -> Unit
             }
         }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (isDispatchingToWebViewPlayer) {
+            return super.dispatchKeyEvent(event)
+        }
+
         val keyCode = event.keyCode
         val action = event.action
         val toolbarFocused = browserToolbar.hasFocus()
@@ -1269,6 +1608,8 @@ class BrowserActivity : AppCompatActivity() {
                 if (nextEnabled) {
                     fullscreenCursorLayout.placeBelowTopEdge()
                     fullscreenCursorLayout.requestFocus()
+                } else {
+                    webView.requestFocus()
                 }
                 showFullscreenHint(
                     if (nextEnabled) "Tam Ekran İmleci: AÇIK (Menü ile kapat)" else "Tam Ekran İmleci: KAPALI (OK: Oynat/Duraklat)"
@@ -1276,6 +1617,12 @@ class BrowserActivity : AppCompatActivity() {
                 return true
             }
             if (browserSpeedDialPanel.visibility != View.VISIBLE) {
+                if (browserToolbar.visibility != View.VISIBLE) {
+                    isInPageVideoControlActive = false
+                    browserToolbar.visibility = View.VISIBLE
+                    btnBrowserMenu.requestFocus()
+                    return true
+                }
                 if (toolbarFocused) {
                     hideKeyboard(browserUrlEdit)
                     focusContentArea()
@@ -1303,32 +1650,30 @@ class BrowserActivity : AppCompatActivity() {
             return true
         }
 
-        // Universal remote media keys (work in both fullscreen & embedded page players)
+        // Universal remote media keys (work in both fullscreen & embedded cross-origin players)
         if ((customVideoView != null || browserSpeedDialPanel.visibility != View.VISIBLE) &&
             action == KeyEvent.ACTION_DOWN &&
             event.repeatCount == 0
         ) {
             when (keyCode) {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                    toggleHtml5VideoPlayPause()
+                    sendPlayerCommand("toggle")
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                    runVideoJs("v.play();")
+                    sendPlayerCommand("play")
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                    runVideoJs("v.pause();")
+                    sendPlayerCommand("pause")
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                    runVideoJs("v.currentTime = Math.min(v.duration || 1e9, v.currentTime + 10);")
-                    if (customVideoView != null) showFullscreenHint("⏩ +10 sn") else showModeHud("⏩ +10 sn")
+                    sendPlayerCommand("fwd")
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                    runVideoJs("v.currentTime = Math.max(0, v.currentTime - 10);")
-                    if (customVideoView != null) showFullscreenHint("⏪ -10 sn") else showModeHud("⏪ -10 sn")
+                    sendPlayerCommand("rwd")
                     return true
                 }
             }
@@ -1361,21 +1706,29 @@ class BrowserActivity : AppCompatActivity() {
                     onTopEdgeReached = null
                 )
                 if (handled) return true
-            } else if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            } else if (action == KeyEvent.ACTION_DOWN) {
                 when (keyCode) {
                     KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                        swallowNextFsCenterUp = true
-                        toggleHtml5VideoPlayPause()
+                        if (event.repeatCount == 0) {
+                            swallowNextFsCenterUp = true
+                            sendPlayerCommand("toggle")
+                        }
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                        runVideoJs("v.currentTime = Math.min(v.duration || 1e9, v.currentTime + 10);")
-                        showFullscreenHint("⏩ +10 sn")
+                        val now = SystemClock.uptimeMillis()
+                        if (event.repeatCount == 0 || now - lastSmartMoveMs >= 180L) {
+                            lastSmartMoveMs = now
+                            sendPlayerCommand("fwd")
+                        }
                         return true
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        runVideoJs("v.currentTime = Math.max(0, v.currentTime - 10);")
-                        showFullscreenHint("⏪ -10 sn")
+                        val now = SystemClock.uptimeMillis()
+                        if (event.repeatCount == 0 || now - lastSmartMoveMs >= 180L) {
+                            lastSmartMoveMs = now
+                            sendPlayerCommand("rwd")
+                        }
                         return true
                     }
                 }
@@ -1388,6 +1741,58 @@ class BrowserActivity : AppCompatActivity() {
             !toolbarFocused &&
             !bannerFocused
         ) {
+            if (isInPageVideoControlActive) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                    if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        playerCenterLongPressFired = false
+                        uiHandler.removeCallbacks(playerCenterLongPressRunnable)
+                        uiHandler.postDelayed(playerCenterLongPressRunnable, 500L)
+                    } else if (action == KeyEvent.ACTION_UP) {
+                        uiHandler.removeCallbacks(playerCenterLongPressRunnable)
+                        if (!playerCenterLongPressFired) {
+                            sendPlayerCommand("toggle")
+                        }
+                        playerCenterLongPressFired = false
+                    }
+                    return true
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        val now = SystemClock.uptimeMillis()
+                        if (event.repeatCount == 0 || now - lastSmartMoveMs >= 180L) {
+                            lastSmartMoveMs = now
+                            sendPlayerCommand("fwd")
+                        }
+                    }
+                    return true
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        val now = SystemClock.uptimeMillis()
+                        if (event.repeatCount == 0 || now - lastSmartMoveMs >= 180L) {
+                            lastSmartMoveMs = now
+                            sendPlayerCommand("rwd")
+                        }
+                    }
+                    return true
+                }
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        isInPageVideoControlActive = false
+                        if (isCinemaModeActive) {
+                            exitCinemaMode(showHud = false)
+                        } else {
+                            focusContentArea()
+                        }
+                        showModeHud("🎮 Sayfa Gezinmesine Dönüldü")
+                        if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                            moveSmartFocus(if (keyCode == KeyEvent.KEYCODE_DPAD_UP) "up" else "down")
+                        }
+                    }
+                    return true
+                }
+            }
+
             if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
                 if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
                     if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
@@ -1426,6 +1831,9 @@ class BrowserActivity : AppCompatActivity() {
                     targetView = webView,
                     allowScroll = true,
                     onTopEdgeReached = {
+                        if (browserToolbar.visibility != View.VISIBLE) {
+                            browserToolbar.visibility = View.VISIBLE
+                        }
                         btnUrlGo.requestFocus()
                     }
                 )

@@ -60,11 +60,14 @@ class LauncherActivity : AppCompatActivity() {
     private lateinit var btnLauncherRefreshApps: Button
     private lateinit var btnLauncherTvSettings: Button
     private lateinit var favoritesHeaderText: TextView
+    private lateinit var launcherHistoryContainer: View
+    private lateinit var launcherHistoryRv: RecyclerView
     private lateinit var launcherBookmarksRv: RecyclerView
     private lateinit var launcherFavoritesRv: RecyclerView
     private lateinit var launcherAllAppsRv: RecyclerView
     private lateinit var allAppsHeaderText: TextView
 
+    private lateinit var historyAdapter: WatchHistoryAdapter
     private lateinit var bookmarkAdapter: BookmarkAdapter
     private lateinit var favoritesAdapter: AppGridAdapter
     private lateinit var allAppsAdapter: AppGridAdapter
@@ -184,6 +187,8 @@ class LauncherActivity : AppCompatActivity() {
         btnLauncherRefreshApps = findViewById(R.id.btnLauncherRefreshApps)
         btnLauncherTvSettings = findViewById(R.id.btnLauncherTvSettings)
         favoritesHeaderText = findViewById(R.id.favoritesHeaderText)
+        launcherHistoryContainer = findViewById(R.id.launcherHistoryContainer)
+        launcherHistoryRv = findViewById(R.id.launcherHistoryRv)
         launcherBookmarksRv = findViewById(R.id.launcherBookmarksRv)
         launcherFavoritesRv = findViewById(R.id.launcherFavoritesRv)
         launcherAllAppsRv = findViewById(R.id.launcherAllAppsRv)
@@ -191,6 +196,14 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun setupLists() {
+        historyAdapter = WatchHistoryAdapter(
+            onItemClick = { item -> openBrowser(item.url) },
+            onItemLongClick = { item -> showWatchHistoryDialog(item) }
+        )
+        launcherHistoryRv.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        launcherHistoryRv.adapter = historyAdapter
+        launcherHistoryRv.itemAnimator = null
+
         bookmarkAdapter = BookmarkAdapter(
             showAddCard = true,
             onBookmarkClick = { bm -> openBrowser(bm.url) },
@@ -224,11 +237,8 @@ class LauncherActivity : AppCompatActivity() {
     }
 
     private fun setupFocusWiring() {
-        btnLauncherBrowser.nextFocusDownId = R.id.launcherBookmarksRv
-        btnLauncherInputs.nextFocusDownId = R.id.launcherBookmarksRv
-        btnLauncherRamClean.nextFocusDownId = R.id.launcherBookmarksRv
-        btnLauncherSettings.nextFocusDownId = R.id.launcherBookmarksRv
-        launcherServiceBadge.nextFocusDownId = R.id.launcherBookmarksRv
+        launcherHistoryRv.nextFocusDownId = R.id.launcherBookmarksRv
+        updateTopBarDownFocus(hasHistory = false)
 
         btnLauncherTakeover.nextFocusUpId = R.id.launcherAllAppsRv
         btnLauncherShowHidden.nextFocusUpId = R.id.launcherAllAppsRv
@@ -340,12 +350,24 @@ class LauncherActivity : AppCompatActivity() {
 
     private fun observeState() {
         lifecycleScope.launch {
+            ServiceBridge.configRepository.watchHistory.collectLatest { history ->
+                historyAdapter.submitList(history)
+                launcherHistoryContainer.visibility = if (history.isEmpty()) View.GONE else View.VISIBLE
+                updateTopBarDownFocus(hasHistory = history.isNotEmpty())
+            }
+        }
+        lifecycleScope.launch {
             ServiceBridge.configRepository.bookmarks.collectLatest { bms ->
                 bookmarkAdapter.submitList(bms)
                 if (!initialFocusSettled) {
                     launcherBookmarksRv.post {
                         if (!initialFocusSettled && currentFocus == null) {
-                            val firstCard = launcherBookmarksRv.getChildAt(0)
+                            val firstHistory = if (launcherHistoryContainer.visibility == View.VISIBLE) {
+                                launcherHistoryRv.getChildAt(0)
+                            } else {
+                                null
+                            }
+                            val firstCard = firstHistory ?: launcherBookmarksRv.getChildAt(0)
                             if (firstCard != null) {
                                 firstCard.requestFocus()
                                 initialFocusSettled = true
@@ -384,6 +406,41 @@ class LauncherActivity : AppCompatActivity() {
                 )
             }
         }
+    }
+
+    private fun updateTopBarDownFocus(hasHistory: Boolean) {
+        val targetId = if (hasHistory) R.id.launcherHistoryRv else R.id.launcherBookmarksRv
+        btnLauncherBrowser.nextFocusDownId = targetId
+        btnLauncherInputs.nextFocusDownId = targetId
+        btnLauncherRamClean.nextFocusDownId = targetId
+        btnLauncherSettings.nextFocusDownId = targetId
+        launcherServiceBadge.nextFocusDownId = targetId
+    }
+
+    private fun showWatchHistoryDialog(item: com.kumandan.tv.core.WatchHistoryItem) {
+        AlertDialog.Builder(this)
+            .setTitle(item.title)
+            .setItems(
+                arrayOf(
+                    "▶️ Kaldığım Yerden Aç",
+                    "🗑️ Listeden Kaldır",
+                    "🧹 Tüm Geçmişi Temizle"
+                )
+            ) { _, which ->
+                when (which) {
+                    0 -> openBrowser(item.url)
+                    1 -> {
+                        ServiceBridge.configRepository.removeWatchHistory(item.url)
+                        Toast.makeText(this, "İzleme geçmişinden kaldırıldı.", Toast.LENGTH_SHORT).show()
+                    }
+                    2 -> {
+                        ServiceBridge.configRepository.clearWatchHistory()
+                        Toast.makeText(this, "Tüm izleme geçmişi temizlendi.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
     }
 
     private fun refreshTopAndBottomBars(

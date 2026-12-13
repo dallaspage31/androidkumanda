@@ -87,4 +87,35 @@ class KeyboardLayoutModelTest {
         assertEquals("matrix", activateInput.value)
         assertEquals("search", activateInput.inputType)
     }
+
+    @Test
+    fun browserSmartNavSupportsPlayerFlagsHybridCommandsAndStreamingSelectors() {
+        val playerMove = BrowserSmartNav.parseMoveResult(
+            "\"{\\\"status\\\":\\\"moved\\\",\\\"tag\\\":\\\"IFRAME\\\",\\\"xRatio\\\":0.5,\\\"yRatio\\\":0.4,\\\"isPlayer\\\":true}\""
+        )
+        assertEquals(BrowserSmartNav.MoveStatus.MOVED, playerMove.status)
+        assertTrue(playerMove.isPlayer)
+
+        val scrolledDown = BrowserSmartNav.parseMoveResult("\"{\\\"status\\\":\\\"scrolled_down\\\"}\"")
+        assertEquals(BrowserSmartNav.MoveStatus.SCROLLED_DOWN, scrolledDown.status)
+
+        val playerActivate = BrowserSmartNav.parseActivateResult(
+            "\"{\\\"action\\\":\\\"tap\\\",\\\"xRatio\\\":0.5,\\\"yRatio\\\":0.42,\\\"isPlayer\\\":true}\""
+        )
+        assertEquals("tap", playerActivate.action)
+        assertTrue(playerActivate.isPlayer)
+
+        val jsToggle = BrowserSmartNav.buildHybridPlayerCommandJs("toggle")
+        assertTrue(jsToggle.contains("var c = 'toggle'"))
+        assertTrue(jsToggle.contains("window.frames"))
+        assertTrue(jsToggle.contains("postMessage"))
+
+        val jsFwd = BrowserSmartNav.buildHybridPlayerCommandJs("fwd")
+        assertTrue(jsFwd.contains("var c = 'fwd'"))
+        assertTrue(jsFwd.contains("currentTime"))
+
+        assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains(".alternative-link"))
+        assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("__kumandanFocusAndActivatePlayer"))
+        assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("preparePlayerIframes"))
+    }
 }

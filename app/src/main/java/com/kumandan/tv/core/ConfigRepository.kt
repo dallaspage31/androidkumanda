@@ -25,11 +25,58 @@ class ConfigRepository(context: Context) {
     private val _bookmarks = MutableStateFlow(loadBookmarks())
     val bookmarks: StateFlow<List<WebBookmark>> = _bookmarks.asStateFlow()
 
+    private val _watchHistory = MutableStateFlow(loadWatchHistory())
+    val watchHistory: StateFlow<List<WatchHistoryItem>> = _watchHistory.asStateFlow()
+
     fun currentConfig(): AppConfig = _config.value
 
     fun currentRules(): List<ButtonRule> = _rules.value
 
     fun currentBookmarks(): List<WebBookmark> = _bookmarks.value
+
+    fun currentWatchHistory(): List<WatchHistoryItem> = _watchHistory.value
+
+    fun recordWatchHistory(url: String, title: String, siteName: String) {
+        val normUrl = normalizeUrl(url)
+        val normKey = normUrl.trimEnd('/').lowercase()
+        val cleanTitle = title.trim().ifBlank { siteName.ifBlank { normUrl } }
+        val cleanSite = siteName.trim().ifBlank { "Web" }
+        synchronized(lock) {
+            val current = _watchHistory.value.filterNot {
+                it.url.trimEnd('/').lowercase() == normKey
+            }
+            val updated = (listOf(
+                WatchHistoryItem(
+                    url = normUrl,
+                    title = cleanTitle,
+                    siteName = cleanSite,
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            ) + current).take(10)
+            saveWatchHistoryLocked(updated)
+            _watchHistory.value = updated
+        }
+    }
+
+    fun removeWatchHistory(url: String) {
+        val normKey = normalizeUrl(url).trimEnd('/').lowercase()
+        synchronized(lock) {
+            val updated = _watchHistory.value.filterNot {
+                it.url.trimEnd('/').lowercase() == normKey
+            }
+            if (updated.size != _watchHistory.value.size) {
+                saveWatchHistoryLocked(updated)
+                _watchHistory.value = updated
+            }
+        }
+    }
+
+    fun clearWatchHistory() {
+        synchronized(lock) {
+            saveWatchHistoryLocked(emptyList(), commit = true)
+            _watchHistory.value = emptyList()
+        }
+    }
 
     fun updateConfig(transform: (AppConfig) -> AppConfig): AppConfig {
         val updated: AppConfig
@@ -238,6 +285,7 @@ class ConfigRepository(context: Context) {
                 put("config", configToJsonObject(_config.value))
                 put("rules", rulesToJsonArray())
                 put("bookmarks", bookmarksToJsonArray())
+                put("watchHistory", watchHistoryToJsonArray())
             }
         }
     }
@@ -248,6 +296,7 @@ class ConfigRepository(context: Context) {
                 val cfgObj = obj.optJSONObject("config")
                 val rulesArr = obj.optJSONArray("rules")
                 val bmArr = obj.optJSONArray("bookmarks")
+                val whArr = obj.optJSONArray("watchHistory")
 
                 if (cfgObj != null) {
                     val parsedCfg = parseConfigObject(cfgObj)
@@ -263,6 +312,11 @@ class ConfigRepository(context: Context) {
                     val parsedBms = parseBookmarksArray(bmArr)
                     saveBookmarksLocked(parsedBms, commit = true)
                     _bookmarks.value = parsedBms
+                }
+                if (whArr != null) {
+                    val parsedWh = ConfigJsonCodec.parseWatchHistoryArray(whArr)
+                    saveWatchHistoryLocked(parsedWh, commit = true)
+                    _watchHistory.value = parsedWh
                 }
                 true
             }
@@ -375,17 +429,36 @@ class ConfigRepository(context: Context) {
         if (commit) editor.commit() else editor.apply()
     }
 
+    private fun loadWatchHistory(): List<WatchHistoryItem> {
+        val raw = prefs.getString(KEY_WATCH_HISTORY_JSON, null) ?: return emptyList()
+        return try {
+            ConfigJsonCodec.parseWatchHistoryArray(JSONArray(raw))
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    private fun saveWatchHistoryLocked(list: List<WatchHistoryItem>, commit: Boolean = false) {
+        val arr = watchHistoryToJsonArray(list)
+        val editor = prefs.edit().putString(KEY_WATCH_HISTORY_JSON, arr.toString())
+        if (commit) editor.commit() else editor.apply()
+    }
+
     fun rulesToJsonArray(list: List<ButtonRule> = _rules.value): JSONArray =
         ConfigJsonCodec.rulesToJsonArray(list)
 
     fun bookmarksToJsonArray(list: List<WebBookmark> = _bookmarks.value): JSONArray =
         ConfigJsonCodec.bookmarksToJsonArray(list)
 
+    fun watchHistoryToJsonArray(list: List<WatchHistoryItem> = _watchHistory.value): JSONArray =
+        ConfigJsonCodec.watchHistoryToJsonArray(list)
+
     companion object {
         private const val PREFS_NAME = "kumandan_prefs"
         private const val KEY_CONFIG_JSON = "config_json"
         private const val KEY_RULES_JSON = "rules_json"
         private const val KEY_BOOKMARKS_JSON = "bookmarks_json"
+        private const val KEY_WATCH_HISTORY_JSON = "watch_history_json"
         private const val KEY_BOOKMARKS_SEEDED_V3 = "bookmarks_seeded_v3"
         private const val KEY_BOOKMARKS_MIGRATED_V4 = "bookmarks_migrated_v4"
 
