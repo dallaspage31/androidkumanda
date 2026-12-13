@@ -81,6 +81,15 @@
                 android:textColor="@color/accent_cyan"
                 android:textSize="14sp"
                 android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/statusKeyboardText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:text="Klavye (Sesli &amp; Hafif): Kontrol ediliyor..."
+                android:textColor="@color/text_secondary"
+                android:textSize="14sp" />
         </LinearLayout>
 
         <!-- Action Buttons -->
@@ -131,6 +140,14 @@
                 android:layout_weight="1"
                 android:text="Home Koruması (ADB'siz): KAPALI" />
         </LinearLayout>
+
+        <Button
+            android:id="@+id/btnActivateKeyboard"
+            style="@style/KumandanButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="⌨️ Kumandan Hafif &amp; Sesli Klavyeyi Seç" />
 
         <Button
             android:id="@+id/btnEmergencyReset"

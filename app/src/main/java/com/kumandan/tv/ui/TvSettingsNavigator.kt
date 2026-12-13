@@ -132,6 +132,39 @@ object TvSettingsNavigator {
         return false
     }
 
+    fun openKeyboardSettings(context: Context): Boolean {
+        val candidates = listOf(
+            Intent().setComponent(
+                ComponentName(
+                    "com.android.tv.settings",
+                    "com.android.tv.settings.inputmethod.KeyboardActivity"
+                )
+            ),
+            Intent().setComponent(
+                ComponentName(
+                    "com.android.tv.settings",
+                    "com.android.tv.settings.device.inputmethod.KeyboardActivity"
+                )
+            ),
+            Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)
+        )
+        if (openFirstResolvable(context, candidates)) {
+            Toast.makeText(
+                context,
+                "Klavyeleri Yönet kısmından 'Kumandan Hafif & Sesli Klavye'yi seçin.",
+                Toast.LENGTH_LONG
+            ).show()
+            return true
+        }
+        openSystemSettings(context)
+        Toast.makeText(
+            context,
+            "Sony Yolu: Ayarlar → Cihaz Tercihleri → Klavye → Klavyeleri Yönet → Kumandan Klavye",
+            Toast.LENGTH_LONG
+        ).show()
+        return false
+    }
+
     fun openTvInputs(context: Context): Boolean {
         ServiceBridge.allowTvInputPass(30_000L)
         val candidates = listOf(

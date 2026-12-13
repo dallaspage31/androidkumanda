@@ -73,6 +73,7 @@ data class AppConfig(
     val desktopUserAgent: Boolean = true,
     val browserZoomPercent: Int = 100,
     val cursorSpeedMode: Int = 1, // 0 = Hassas, 1 = Dengeli, 2 = Hızlı
+    val browserNavMode: Int = NAV_MODE_SMART_FOCUS, // 0 = Akıllı TV Odak, 1 = İmleç Modu
     val webServerEnabled: Boolean = true,
     val webServerPort: Int = 8765,
     val webPinEnabled: Boolean = false,
@@ -80,6 +81,9 @@ data class AppConfig(
     val otaUrl: String = DEFAULT_OTA_URL
 ) {
     companion object {
+        const val NAV_MODE_SMART_FOCUS = 0
+        const val NAV_MODE_CURSOR = 1
+
         const val DEFAULT_OTA_URL =
             "https://api.github.com/repos/dallaspage31/androidkumanda/releases/latest"
 
@@ -120,14 +124,14 @@ data class AppConfig(
         )
 
         val DEFAULT_BOOKMARKS = listOf(
-            WebBookmark("bm_yt", "YouTube TV", "https://www.youtube.com/tv", "#EF4444"),
-            WebBookmark("bm_tabii", "tabii (TRT Dizi & Film)", "https://www.tabii.com", "#10B981"),
-            WebBookmark("bm_puhu", "PuhuTV (Ücretsiz Dizi/Film)", "https://puhutv.com", "#F59E0B"),
-            WebBookmark("bm_trt_canli", "TRT Canlı İzle", "https://www.tabii.com/tr/watch/live/trt1", "#06B6D4"),
-            WebBookmark("bm_kick", "Kick Canlı", "https://kick.com", "#22C55E"),
-            WebBookmark("bm_twitch", "Twitch", "https://www.twitch.tv", "#A855F7"),
-            WebBookmark("bm_plex", "Plex Ücretsiz Film", "https://watch.plex.tv", "#EAB308"),
-            WebBookmark("bm_google", "Google Film & Dizi Ara", "https://www.google.com", "#38BDF8")
+            WebBookmark("bm_hdfc", "HDFilmCehennemi", "https://www.hdfilmcehennemi.nl", "#EF4444"),
+            WebBookmark("bm_filmmakinesi", "FilmMakinesi (1080p)", "https://filmmakinesi.to", "#F59E0B"),
+            WebBookmark("bm_hdfilmizle", "HDFilmizle", "https://www.hdfilmizle.to", "#E11D48"),
+            WebBookmark("bm_jetfilm", "JetFilmizle", "https://jetfilmizle2.biz", "#0EA5E9"),
+            WebBookmark("bm_dizibox", "DiziBOX (Yabancı Dizi)", "https://www.dizibox.live", "#8B5CF6"),
+            WebBookmark("bm_dizipal", "Dizipal (Dizi & Platform)", "https://dizipal2165.com", "#10B981"),
+            WebBookmark("bm_dizigom", "Dizigom (Full HD Dizi)", "https://dizigom2.biz", "#06B6D4"),
+            WebBookmark("bm_ddizi", "DDizi (Yerli Dizi)", "https://www.ddizi.tel", "#F97316")
         )
     }
 }

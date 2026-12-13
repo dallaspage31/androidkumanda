@@ -1,0 +1,90 @@
+package com.kumandan.tv
+
+import com.kumandan.tv.browser.BrowserSmartNav
+import com.kumandan.tv.keyboard.KeyboardLayoutModel
+import com.kumandan.tv.keyboard.KeyboardLayoutModel.KeyAction
+import com.kumandan.tv.keyboard.KeyboardLayoutModel.KeyboardMode
+import com.kumandan.tv.keyboard.KeyboardLayoutModel.NavDir
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class KeyboardLayoutModelTest {
+
+    @Test
+    fun allKeyboardModesAndChipsContainZeroEmojis() {
+        for (mode in KeyboardMode.entries) {
+            val rows = KeyboardLayoutModel.buildRows(mode, "ARA")
+            for (row in rows) {
+                for (spec in row) {
+                    assertFalse(
+                        "Key label must be emoji-free: ${spec.label}",
+                        KeyboardLayoutModel.containsEmojiOrPictograph(spec.label)
+                    )
+                    assertFalse(
+                        "Key output must be emoji-free: ${spec.output}",
+                        KeyboardLayoutModel.containsEmojiOrPictograph(spec.output)
+                    )
+                }
+            }
+        }
+        val chips = KeyboardLayoutModel.quickChipsFor(isUrlField = true, isPasswordField = false) +
+            KeyboardLayoutModel.quickChipsFor(isUrlField = false, isPasswordField = false)
+        for (chip in chips) {
+            assertFalse(KeyboardLayoutModel.containsEmojiOrPictograph(chip))
+        }
+    }
+
+    @Test
+    fun dpadNavigationWrapsHorizontallyAndMapsProportionallyAcrossWideSpaceBar() {
+        val rows = KeyboardLayoutModel.buildRows(KeyboardMode.LETTERS_LOWER, "GİT")
+
+        // Left from column 0 wraps to last key in the same row
+        assertEquals(0 to rows[0].lastIndex, KeyboardLayoutModel.moveFocus(rows, 0, 0, NavDir.LEFT))
+        // Right from last key wraps back to column 0
+        assertEquals(1 to 0, KeyboardLayoutModel.moveFocus(rows, 1, rows[1].lastIndex, NavDir.RIGHT))
+
+        // Bottom row SPACE key is at index 2; pressing DOWN from center letter ('b', index 5 in row 2) hits SPACE
+        val downFromCenter = KeyboardLayoutModel.moveFocus(rows, 2, 5, NavDir.DOWN)
+        assertEquals(3, downFromCenter.first)
+        assertEquals(KeyAction.SPACE, rows[downFromCenter.first][downFromCenter.second].action)
+
+        // Pressing UP from SPACE hits middle region of row 2
+        val upFromSpace = KeyboardLayoutModel.moveFocus(rows, 3, 2, NavDir.UP)
+        assertEquals(2, upFromSpace.first)
+        assertTrue(upFromSpace.second in 4..6)
+    }
+
+    @Test
+    fun contextChipsMatchUrlSearchAndPasswordFields() {
+        val urlChips = KeyboardLayoutModel.quickChipsFor(isUrlField = true, isPasswordField = false)
+        assertTrue(urlChips.contains("https://"))
+        assertTrue(urlChips.contains(".nl"))
+        assertTrue(urlChips.contains(".to"))
+
+        val searchChips = KeyboardLayoutModel.quickChipsFor(isUrlField = false, isPasswordField = false)
+        assertTrue(searchChips.contains("izle"))
+        assertTrue(searchChips.contains("türkçe dublaj"))
+        assertTrue(searchChips.contains("1080p"))
+
+        val pwChips = KeyboardLayoutModel.quickChipsFor(isUrlField = false, isPasswordField = true)
+        assertTrue(pwChips.isEmpty())
+    }
+
+    @Test
+    fun browserSmartNavParsesJsResponsesCleanly() {
+        val moved = BrowserSmartNav.parseMoveResult("\"{\\\"status\\\":\\\"moved\\\",\\\"tag\\\":\\\"A\\\",\\\"xRatio\\\":0.32,\\\"yRatio\\\":0.61}\"")
+        assertEquals(BrowserSmartNav.MoveStatus.MOVED, moved.status)
+        assertEquals("A", moved.tag)
+        assertEquals(0.32f, moved.xRatio, 0.01f)
+
+        val topEdge = BrowserSmartNav.parseMoveResult("\"{\\\"status\\\":\\\"top_edge\\\"}\"")
+        assertEquals(BrowserSmartNav.MoveStatus.TOP_EDGE, topEdge.status)
+
+        val activateInput = BrowserSmartNav.parseActivateResult("\"{\\\"action\\\":\\\"input\\\",\\\"value\\\":\\\"matrix\\\",\\\"hint\\\":\\\"Film ara\\\",\\\"inputType\\\":\\\"search\\\"}\"")
+        assertEquals("input", activateInput.action)
+        assertEquals("matrix", activateInput.value)
+        assertEquals("search", activateInput.inputType)
+    }
+}

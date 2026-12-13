@@ -564,13 +564,26 @@ class LauncherActivity : AppCompatActivity() {
     private fun showBookmarkDialog(bm: WebBookmark) {
         AlertDialog.Builder(this)
             .setTitle(bm.title)
-            .setItems(arrayOf("Tarayıcıda Aç", "Düzenle", "⬅️ Sola Taşı", "➡️ Sağa Taşı", "Sil")) { _, which ->
+            .setItems(
+                arrayOf(
+                    "Tarayıcıda Aç",
+                    "🔎 Güncel Adresi Bul (Google)",
+                    "Düzenle",
+                    "⬅️ Sola Taşı",
+                    "➡️ Sağa Taşı",
+                    "Sil"
+                )
+            ) { _, which ->
                 when (which) {
                     0 -> openBrowser(bm.url)
-                    1 -> showEditBookmarkDialog(bm)
-                    2 -> ServiceBridge.configRepository.moveBookmark(bm.id, -1)
-                    3 -> ServiceBridge.configRepository.moveBookmark(bm.id, +1)
-                    4 -> ServiceBridge.configRepository.deleteBookmark(bm.id)
+                    1 -> {
+                        val siteName = bm.title.substringBefore('(').trim()
+                        openBrowser("$siteName güncel giriş adresi")
+                    }
+                    2 -> showEditBookmarkDialog(bm)
+                    3 -> ServiceBridge.configRepository.moveBookmark(bm.id, -1)
+                    4 -> ServiceBridge.configRepository.moveBookmark(bm.id, +1)
+                    5 -> ServiceBridge.configRepository.deleteBookmark(bm.id)
                 }
             }
             .setNegativeButton("Kapat", null)

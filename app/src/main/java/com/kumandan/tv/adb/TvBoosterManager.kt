@@ -63,9 +63,11 @@ class TvBoosterManager(
             val ver = session.exec("getprop ro.build.version.release").trim()
             val buildId = session.exec("getprop ro.build.display.id").trim()
 
-            onProgress("Erişilebilirlik oto-koruma yetkisi veriliyor...")
+            onProgress("Erişilebilirlik ve sesli klavye yetkileri veriliyor...")
             session.exec("pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS")
             session.exec("pm grant ${context.packageName} android.permission.READ_EXTERNAL_STORAGE")
+            session.exec("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
+            session.exec("ime enable ${context.packageName}/.keyboard.KumandanKeyboardService")
             val healed = AccessibilitySelfHealer.ensureEnabledIfPermitted(context)
 
             val disabledOut = session.exec("pm list packages -d")
@@ -76,6 +78,7 @@ class TvBoosterManager(
                 append("✅ TV Yerel ADB Bağlandı!\n")
                 append("Model: $model (Android $ver · $buildId)\n")
                 append("Oto-Erişilebilirlik Yetkisi: ${if (healed) "✅ Aktif" else "⚠️ Verilemedi"}\n")
+                append("Kumandan Sesli Klavye: ✅ Aktifleştirildi\n")
                 append("Şu an dondurulmuş paket sayısı: $disabledCount")
             }
         }

@@ -357,24 +357,33 @@ object AdBlockEngine {
     }
 
     /**
-     * Detects numbered mirror domain rotations such as ornekfilm12.com -> ornekfilm13.com
-     * or dizisite.com -> dizisite2.com.
+     * Detects mirror domain rotations such as:
+     *  - numbered rotations: dizipal2165.com -> dizipal2166.com, dizisite.org -> dizisite2.org
+     *  - TLD rotations: hdfilmcehennemi.nl -> hdfilmcehennemi.land, dizibox.live -> dizibox.tv
      */
     fun isLikelyMirrorDomainSwitch(oldHost: String?, newHost: String?): Boolean {
         if (oldHost.isNullOrBlank() || newHost.isNullOrBlank()) return false
+        if (isAdOrBettingDomain(newHost)) return false
+
         val rootOld = registrableRoot(oldHost)
         val rootNew = registrableRoot(newHost)
         if (rootOld == rootNew) return false
 
         val labelOld = rootOld.substringBefore('.')
         val labelNew = rootNew.substringBefore('.')
-        if (labelOld == labelNew) return false
 
-        val baseOld = labelOld.replace(Regex("\\d+$"), "")
-        val baseNew = labelNew.replace(Regex("\\d+$"), "")
-        val hasDigits = labelOld.length != baseOld.length || labelNew.length != baseNew.length
+        // Case 1: Same brand name switching TLD (e.g. hdfilmcehennemi.nl -> hdfilmcehennemi.land)
+        if (labelOld == labelNew && labelOld.length >= 5) {
+            return true
+        }
 
-        return hasDigits && baseOld.length >= 5 && baseOld == baseNew
+        // Case 2: Numbered domain rotation (e.g. dizipal2165.com -> dizipal2166.com)
+        val suffixDigits = Regex("[-_]?\\d+$")
+        val baseOld = labelOld.replace(suffixDigits, "")
+        val baseNew = labelNew.replace(suffixDigits, "")
+        val hasDigits = labelOld != baseOld || labelNew != baseNew
+
+        return hasDigits && baseOld.length >= 4 && baseOld == baseNew
     }
 
     fun shouldBlockNavigation(
@@ -407,6 +416,11 @@ object AdBlockEngine {
 
         // Allow same host or same registrable root domain (e.g. m.site.com -> www.site.com)
         if (registrableRoot(targetHost) == registrableRoot(currentHost)) {
+            return false
+        }
+
+        // Allow legitimate mirror domain switch (e.g. hdfilmcehennemi.nl -> hdfilmcehennemi.land)
+        if (isLikelyMirrorDomainSwitch(currentHost, targetHost)) {
             return false
         }
 
@@ -656,6 +670,26 @@ object AdBlockEngine {
                 return 'none';
             } catch (e) {
                 return 'err';
+            }
+        })();
+    """
+
+    const val EXIT_MAXIMIZE_VIDEO_JS: String = """
+        (function() {
+            try {
+                if (window.__kumandanMaxEl) {
+                    var prev = window.__kumandanMaxEl;
+                    prev.style.cssText = window.__kumandanMaxPrevCss || '';
+                    window.__kumandanMaxEl = null;
+                    return 'restored';
+                }
+                if (document.fullscreenElement || document.webkitFullscreenElement) {
+                    if (document.exitFullscreen) { document.exitFullscreen(); return 'restored'; }
+                    if (document.webkitExitFullscreen) { document.webkitExitFullscreen(); return 'restored'; }
+                }
+                return 'none';
+            } catch (e) {
+                return 'none';
             }
         })();
     """

@@ -110,6 +110,20 @@
                 android:textSize="13sp" />
 
             <Button
+                android:id="@+id/btnVoiceSearch"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="🎤"
+                android:textSize="15sp" />
+
+            <Button
                 android:id="@+id/btnBookmarkStar"
                 style="@style/KumandanButton"
                 android:layout_width="44dp"
@@ -122,6 +136,20 @@
                 android:paddingBottom="4dp"
                 android:text="⭐"
                 android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnToggleNavMode"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="10dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="10dp"
+                android:paddingBottom="4dp"
+                android:text="🎮 Akıllı"
+                android:textSize="12sp" />
 
             <Button
                 android:id="@+id/btnToggleAdBlock"
@@ -164,6 +192,20 @@
                 android:paddingBottom="4dp"
                 android:text="🖥️ PC"
                 android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnMaximizeVideo"
+                style="@style/KumandanButton"
+                android:layout_width="44dp"
+                android:layout_height="38dp"
+                android:layout_marginEnd="6dp"
+                android:minHeight="38dp"
+                android:paddingStart="4dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="4dp"
+                android:paddingBottom="4dp"
+                android:text="🎬"
+                android:textSize="15sp" />
 
             <Button
                 android:id="@+id/btnBrowserMenu"
@@ -306,6 +348,14 @@
                         android:textStyle="bold" />
 
                     <Button
+                        android:id="@+id/btnSpeedDialVoice"
+                        style="@style/KumandanButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="10dp"
+                        android:text="🎤 Sesle Film / Dizi Ara" />
+
+                    <Button
                         android:id="@+id/btnSpeedDialAdd"
                         style="@style/KumandanButton"
                         android:layout_width="wrap_content"
@@ -329,6 +379,25 @@
                     android:layout_marginTop="16dp"
                     android:layout_weight="1" />
             </LinearLayout>
+
+            <TextView
+                android:id="@+id/browserModeHudBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom|end"
+                android:layout_marginEnd="24dp"
+                android:layout_marginBottom="18dp"
+                android:background="#CC0B1120"
+                android:clickable="false"
+                android:focusable="false"
+                android:paddingStart="12dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="6dp"
+                android:text="🎮 Akıllı Kumanda Modu · Basılı OK: İmleç"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp"
+                android:visibility="gone" />
 
         </FrameLayout>
     </LinearLayout>

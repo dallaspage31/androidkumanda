@@ -146,7 +146,24 @@ class AdBlockEngineTest {
     fun detectsLikelyMirrorDomainSwitches() {
         assertTrue(AdBlockEngine.isLikelyMirrorDomainSwitch("ornekfilm12.com", "ornekfilm13.com"))
         assertTrue(AdBlockEngine.isLikelyMirrorDomainSwitch("dizisite.org", "dizisite2.org"))
+        assertTrue(AdBlockEngine.isLikelyMirrorDomainSwitch("www.hdfilmcehennemi.nl", "www.hdfilmcehennemi.land"))
+        assertTrue(AdBlockEngine.isLikelyMirrorDomainSwitch("dizipal2165.com", "dizipal2166.com"))
+        assertTrue(AdBlockEngine.isLikelyMirrorDomainSwitch("www.dizibox.live", "www.dizibox.tv"))
 
+        // Mirror navigation must pass strictRedirectGuard so shortcut banner can appear
+        assertFalse(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://www.hdfilmcehennemi.land/film-izle",
+                currentPageUrl = "https://www.hdfilmcehennemi.nl/",
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = true
+            )
+        )
+
+        // Betting / ad domains must NEVER be treated as mirror domains
+        assertFalse(AdBlockEngine.isLikelyMirrorDomainSwitch("casibom100.com", "casibom101.com"))
         assertFalse(AdBlockEngine.isLikelyMirrorDomainSwitch("youtube.com", "youtube.com"))
         assertFalse(AdBlockEngine.isLikelyMirrorDomainSwitch("google.com", "film.com"))
     }

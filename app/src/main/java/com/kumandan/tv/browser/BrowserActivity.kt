@@ -1,6 +1,7 @@
 package com.kumandan.tv.browser
 
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -10,6 +11,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Message
 import android.os.SystemClock
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
@@ -32,20 +34,25 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.kumandan.tv.R
+import com.kumandan.tv.core.AppConfig
 import com.kumandan.tv.core.ConfigRepository
 import com.kumandan.tv.core.WebBookmark
+import com.kumandan.tv.keyboard.KeyboardSetupHelper
+import com.kumandan.tv.keyboard.VoiceCaptureActivity
 import com.kumandan.tv.service.ServiceBridge
 import com.kumandan.tv.ui.BookmarkAdapter
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.lang.ref.WeakReference
 import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
@@ -63,13 +70,14 @@ class BrowserActivity : AppCompatActivity() {
         @JavascriptInterface
         fun onEditableTapped(currentValue: String?, hint: String?, inputType: String?) {
             val now = SystemClock.uptimeMillis()
-            if (now - lastInputPromptMs < 700L) return
+            if (now - lastInputPromptMs < 650L) return
             lastInputPromptMs = now
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
                     showWebInputDialog(
                         initialText = currentValue.orEmpty(),
-                        hintText = hint.orEmpty()
+                        hintText = hint.orEmpty(),
+                        inputType = inputType.orEmpty()
                     )
                 }
             }
@@ -101,15 +109,19 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var browserProgressBar: ProgressBar
     private lateinit var browserSpeedDialPanel: LinearLayout
     private lateinit var browserWebHintText: TextView
+    private lateinit var browserModeHudBadge: TextView
 
     private lateinit var blockedRedirectBar: LinearLayout
     private lateinit var blockedRedirectText: TextView
     private lateinit var btnAllowRedirect: Button
     private lateinit var btnDismissRedirect: Button
 
+    private lateinit var btnVoiceSearch: Button
+    private lateinit var btnToggleNavMode: Button
     private lateinit var btnToggleAdBlock: Button
     private lateinit var btnToggleRedirectGuard: Button
     private lateinit var btnToggleUa: Button
+    private lateinit var btnMaximizeVideo: Button
     private lateinit var btnBrowserMenu: Button
     private lateinit var btnUrlGo: Button
 
@@ -121,10 +133,12 @@ class BrowserActivity : AppCompatActivity() {
 
     private var customVideoView: View? = null
     private var customVideoCallback: WebChromeClient.CustomViewCallback? = null
+    private var isCssVideoMaximized: Boolean = false
     private var lastToastMs: Long = 0L
     private var lastInputPromptMs: Long = 0L
     private var lastErrorDialogMs: Long = 0L
     private var activeInputDialog: AlertDialog? = null
+    private var voiceTargetEditRef: WeakReference<EditText>? = null
 
     @Volatile
     private var allowedOnceUrl: String? = null
@@ -136,9 +150,37 @@ class BrowserActivity : AppCompatActivity() {
     private var pendingMirrorNewUrl: String? = null
     private var lastMainPageUrl: String? = null
 
+    private var currentNavMode: Int = AppConfig.NAV_MODE_SMART_FOCUS
+    private var lastSmartFocusXRatio: Float = 0.5f
+    private var lastSmartFocusYRatio: Float = 0.45f
+    private var lastSmartMoveMs: Long = 0L
+    private var smartCenterLongPressFired: Boolean = false
+
+    private var lastHitTestMs: Long = 0L
+    private var hitTestPending: Boolean = false
+    private var pendingHitXRatio: Float = 0.5f
+    private var pendingHitYRatio: Float = 0.45f
+
     private var swallowNextDpadDownUp = false
     private var swallowNextMenuUp = false
     private var swallowNextFsCenterUp = false
+
+    private val voiceLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) return@registerForActivityResult
+        val spoken = result.data?.getStringExtra(VoiceCaptureActivity.EXTRA_VOICE_TEXT)?.trim().orEmpty()
+        if (spoken.isEmpty()) return@registerForActivityResult
+
+        val targetEdit = voiceTargetEditRef?.get()
+        voiceTargetEditRef = null
+        if (targetEdit != null && activeInputDialog?.isShowing == true) {
+            targetEdit.setText(spoken)
+            targetEdit.setSelection(spoken.length)
+        } else {
+            loadInput(spoken)
+        }
+    }
 
     private val refreshGuardRunnable = Runnable {
         guardRefreshScheduled = false
@@ -150,6 +192,30 @@ class BrowserActivity : AppCompatActivity() {
     private val hideFullscreenHintRunnable = Runnable {
         fullscreenHintText.visibility = View.GONE
     }
+    private val hideModeHudRunnable = Runnable {
+        browserModeHudBadge.visibility = View.GONE
+    }
+    private val smartCenterLongPressRunnable = Runnable {
+        if (browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
+            smartCenterLongPressFired = true
+            toggleNavMode(preservePosition = true)
+        }
+    }
+    private val hitTestRunnable = Runnable {
+        hitTestPending = false
+        if (browserSpeedDialPanel.visibility == View.VISIBLE ||
+            customVideoView != null ||
+            currentNavMode != AppConfig.NAV_MODE_CURSOR
+        ) {
+            return@Runnable
+        }
+        val xr = pendingHitXRatio
+        val yr = pendingHitYRatio
+        webView.evaluateJavascript("window.__kumandanHitTestAt && window.__kumandanHitTestAt($xr, $yr);") { res ->
+            val clean = BrowserSmartNav.unwrapJsString(res)
+            cursorLayout.overClickableTarget = (clean == "clickable")
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -157,6 +223,7 @@ class BrowserActivity : AppCompatActivity() {
 
         bindViews()
         setupWebView()
+        setupCursorCallbacks()
         setupToolbarActions()
         setupRedirectBanner()
         setupSpeedDial()
@@ -195,6 +262,7 @@ class BrowserActivity : AppCompatActivity() {
     override fun onDestroy() {
         activeInputDialog?.dismiss()
         activeInputDialog = null
+        voiceTargetEditRef = null
         uiHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
@@ -211,15 +279,19 @@ class BrowserActivity : AppCompatActivity() {
         browserProgressBar = findViewById(R.id.browserProgressBar)
         browserSpeedDialPanel = findViewById(R.id.browserSpeedDialPanel)
         browserWebHintText = findViewById(R.id.browserWebHintText)
+        browserModeHudBadge = findViewById(R.id.browserModeHudBadge)
 
         blockedRedirectBar = findViewById(R.id.blockedRedirectBar)
         blockedRedirectText = findViewById(R.id.blockedRedirectText)
         btnAllowRedirect = findViewById(R.id.btnAllowRedirect)
         btnDismissRedirect = findViewById(R.id.btnDismissRedirect)
 
+        btnVoiceSearch = findViewById(R.id.btnVoiceSearch)
+        btnToggleNavMode = findViewById(R.id.btnToggleNavMode)
         btnToggleAdBlock = findViewById(R.id.btnToggleAdBlock)
         btnToggleRedirectGuard = findViewById(R.id.btnToggleRedirectGuard)
         btnToggleUa = findViewById(R.id.btnToggleUa)
+        btnMaximizeVideo = findViewById(R.id.btnMaximizeVideo)
         btnBrowserMenu = findViewById(R.id.btnBrowserMenu)
         btnUrlGo = findViewById(R.id.btnUrlGo)
     }
@@ -234,14 +306,19 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun handleBackNavigation() {
         if (hideFullscreenVideo()) return
+        if (isCssVideoMaximized) {
+            isCssVideoMaximized = false
+            webView.evaluateJavascript(AdBlockEngine.EXIT_MAXIMIZE_VIDEO_JS, null)
+            showModeHud("Video penceresi küçültüldü")
+            return
+        }
         if (blockedRedirectBar.visibility == View.VISIBLE) {
             hideBanner()
             return
         }
         if (browserUrlEdit.hasFocus() && browserSpeedDialPanel.visibility != View.VISIBLE) {
             hideKeyboard(browserUrlEdit)
-            cursorLayout.placeBelowTopEdge()
-            cursorLayout.requestFocus()
+            focusContentArea()
             return
         }
         if (browserSpeedDialPanel.visibility != View.VISIBLE) {
@@ -253,6 +330,33 @@ class BrowserActivity : AppCompatActivity() {
             return
         }
         finish()
+    }
+
+    private fun setupCursorCallbacks() {
+        cursorLayout.externalJsScroll = { dyPx ->
+            webView.evaluateJavascript(
+                "window.__kumandanScrollBy && window.__kumandanScrollBy($dyPx);",
+                null
+            )
+        }
+        cursorLayout.onCursorMoved = { xr, yr ->
+            pendingHitXRatio = xr
+            pendingHitYRatio = yr
+            val now = SystemClock.uptimeMillis()
+            if (now - lastHitTestMs >= 180L) {
+                lastHitTestMs = now
+                uiHandler.removeCallbacks(hitTestRunnable)
+                hitTestRunnable.run()
+            } else if (!hitTestPending) {
+                hitTestPending = true
+                uiHandler.postDelayed(hitTestRunnable, 180L)
+            }
+        }
+        cursorLayout.onLongPressCenter = {
+            if (browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
+                toggleNavMode(preservePosition = true)
+            }
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -276,6 +380,7 @@ class BrowserActivity : AppCompatActivity() {
         settings.allowFileAccess = false
 
         val cfg = ServiceBridge.configRepository.currentConfig()
+        currentNavMode = cfg.browserNavMode
         applyUserAgent(cfg.desktopUserAgent)
         settings.textZoom = cfg.browserZoomPercent
         cursorLayout.speedMode = cfg.cursorSpeedMode
@@ -351,6 +456,7 @@ class BrowserActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                isCssVideoMaximized = false
                 if (!url.isNullOrBlank() && url != "about:blank" && !browserUrlEdit.hasFocus()) {
                     browserUrlEdit.setText(url)
                 }
@@ -375,6 +481,7 @@ class BrowserActivity : AppCompatActivity() {
                         view.evaluateJavascript(AdBlockEngine.COSMETIC_HIDE_JS, null)
                     }
                     view.evaluateJavascript(AdBlockEngine.WEB_INPUT_BRIDGE_JS, null)
+                    view.evaluateJavascript(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS, null)
                 }
             }
 
@@ -478,14 +585,14 @@ class BrowserActivity : AppCompatActivity() {
         val host = AdBlockEngine.extractHost(failedUrl) ?: failedUrl
         val searchQuery = AdBlockEngine.registrableRoot(host)
             .substringBefore('.')
-            .replace(Regex("\\d+$"), "")
+            .replace(Regex("[-_]?\\d+$"), "")
             .ifBlank { host }
 
         AlertDialog.Builder(this)
             .setTitle("Sayfa Yüklenemedi")
-            .setMessage("Adres: $host\nSebep: $reason\n\nSite alan adını değiştirmiş olabilir.")
-            .setPositiveButton("🔎 Google'da Güncel Adresi Ara") { _, _ ->
-                loadInput(searchQuery)
+            .setMessage("Adres: $host\nSebep: $reason\n\nSite güncel alan adına taşınmış olabilir.")
+            .setPositiveButton("🔎 Güncel Adresi Bul (Google)") { _, _ ->
+                loadInput("$searchQuery güncel giriş adresi")
             }
             .setNeutralButton("↻ Yeniden Dene") { _, _ ->
                 webView.reload()
@@ -496,28 +603,81 @@ class BrowserActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun showWebInputDialog(initialText: String, hintText: String) {
+    private fun launchVoiceSearch(prompt: String, targetEdit: EditText? = null) {
+        voiceTargetEditRef = targetEdit?.let { WeakReference(it) }
+        val intent = Intent(this, VoiceCaptureActivity::class.java).apply {
+            putExtra(VoiceCaptureActivity.EXTRA_FOR_IME, false)
+            putExtra(VoiceCaptureActivity.EXTRA_AUTO_SUBMIT, targetEdit == null)
+            putExtra(VoiceCaptureActivity.EXTRA_PROMPT, prompt)
+        }
+        voiceLauncher.launch(intent)
+    }
+
+    private fun showWebInputDialog(initialText: String, hintText: String, inputType: String = "text") {
         activeInputDialog?.dismiss()
+        val lowerType = inputType.lowercase(Locale.US)
+        val isPassword = lowerType.contains("password")
+        val isUrl = lowerType.contains("url") || lowerType.contains("email")
+
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(40, 20, 40, 8)
         }
         val input = EditText(this).apply {
-            hint = hintText.ifBlank { "Aranacak kelime veya metin..." }
+            hint = hintText.ifBlank {
+                if (isUrl) "Adres veya e-posta..." else "Film / dizi adı veya metin..."
+            }
             setText(initialText)
             setSingleLine()
+            this.inputType = when {
+                isPassword -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                isUrl -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+                else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_AUTO_CORRECT
+            }
             setSelection(text.length)
         }
-        val tip = TextView(this).apply {
-            text = "İpucu: Uzun metinleri telefonunuzdaki Web Konsolundan da TV'ye gönderebilirsiniz."
-            setPadding(0, 14, 0, 0)
-            textSize = 12f
-        }
         container.addView(input)
-        container.addView(tip)
+
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 12, 0, 4)
+        }
+        val voiceBtn = Button(this).apply {
+            text = "🎤 Sesle Yaz"
+            isAllCaps = false
+            setOnClickListener {
+                launchVoiceSearch("Sayfa Kutusu İçin Konuşun", targetEdit = input)
+            }
+        }
+        quickRow.addView(voiceBtn)
+
+        if (!isPassword && !isUrl) {
+            val chips = listOf("izle", "türkçe dublaj", "altyazılı", "1080p")
+            for (chip in chips) {
+                val chipBtn = Button(this).apply {
+                    text = chip
+                    isAllCaps = false
+                    setOnClickListener {
+                        val cur = input.text.toString().trim()
+                        val updated = if (cur.isEmpty()) chip else "$cur $chip"
+                        input.setText(updated)
+                        input.setSelection(updated.length)
+                    }
+                }
+                quickRow.addView(chipBtn)
+            }
+        }
+        container.addView(quickRow)
+
+        val kbBtn = Button(this).apply {
+            text = "⌨️ Kumandan Sesli Klavyeyi Seç"
+            isAllCaps = false
+            setOnClickListener { KeyboardSetupHelper.activateOrOpenSettings(this@BrowserActivity) }
+        }
+        container.addView(kbBtn)
 
         val dlg = AlertDialog.Builder(this)
-            .setTitle("⌨️ Sayfa İçi Yazı / Arama")
+            .setTitle("Sayfa İçi Yazı / Arama")
             .setView(container)
             .setPositiveButton("Yaz ve Ara (Enter)") { _, _ ->
                 injectTextIntoWebView(input.text.toString(), submit = true)
@@ -530,6 +690,13 @@ class BrowserActivity : AppCompatActivity() {
         activeInputDialog = dlg
         dlg.show()
         input.requestFocus()
+        uiHandler.postDelayed({
+            try {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+            } catch (_: Throwable) {
+            }
+        }, 120L)
     }
 
     private fun injectTextIntoWebView(text: String, submit: Boolean) {
@@ -564,7 +731,7 @@ class BrowserActivity : AppCompatActivity() {
         } catch (_: Throwable) {
         }
         customVideoCallback = null
-        cursorLayout.cursorEnabled = browserSpeedDialPanel.visibility != View.VISIBLE
+        applyNavModeUi(currentNavMode, resetSmartFocus = false)
         if (browserSpeedDialPanel.visibility != View.VISIBLE) {
             cursorLayout.requestFocus()
         }
@@ -579,6 +746,13 @@ class BrowserActivity : AppCompatActivity() {
         fullscreenHintText.visibility = View.VISIBLE
         uiHandler.removeCallbacks(hideFullscreenHintRunnable)
         uiHandler.postDelayed(hideFullscreenHintRunnable, 3500L)
+    }
+
+    private fun showModeHud(text: String) {
+        browserModeHudBadge.text = text
+        browserModeHudBadge.visibility = View.VISIBLE
+        uiHandler.removeCallbacks(hideModeHudRunnable)
+        uiHandler.postDelayed(hideModeHudRunnable, 2600L)
     }
 
     private fun setupRedirectBanner() {
@@ -665,6 +839,9 @@ class BrowserActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnNavBack).setOnClickListener {
             if (browserSpeedDialPanel.visibility == View.VISIBLE) {
                 finish()
+            } else if (isCssVideoMaximized) {
+                isCssVideoMaximized = false
+                webView.evaluateJavascript(AdBlockEngine.EXIT_MAXIMIZE_VIDEO_JS, null)
             } else if (webView.canGoBack()) {
                 webView.goBack()
             } else {
@@ -684,6 +861,9 @@ class BrowserActivity : AppCompatActivity() {
         btnUrlGo.setOnClickListener {
             lastLaunchedBookmarkId = null
             loadInput(browserUrlEdit.text.toString())
+        }
+        btnVoiceSearch.setOnClickListener {
+            launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
         }
         browserUrlEdit.setOnEditorActionListener { _, actionId, event ->
             if (actionId == EditorInfo.IME_ACTION_GO ||
@@ -706,6 +886,9 @@ class BrowserActivity : AppCompatActivity() {
                     ?: "Site"
                 showBookmarkDialog(null, defaultTitle = title, defaultUrl = currentUrl)
             }
+        }
+        btnToggleNavMode.setOnClickListener {
+            toggleNavMode(preservePosition = true)
         }
         btnToggleAdBlock.setOnClickListener {
             val updated = ServiceBridge.configRepository.updateConfig {
@@ -736,12 +919,62 @@ class BrowserActivity : AppCompatActivity() {
                 webView.reload()
             }
         }
+        btnMaximizeVideo.setOnClickListener {
+            toggleMaximizeVideo()
+        }
         btnBrowserMenu.setOnClickListener {
             showBrowserToolsMenu()
         }
         findViewById<Button>(R.id.btnCloseBrowser).setOnClickListener {
             finish()
         }
+    }
+
+    private fun toggleMaximizeVideo() {
+        if (browserSpeedDialPanel.visibility == View.VISIBLE) {
+            showThrottledToast("Önce bir video sayfası açın.")
+            return
+        }
+        webView.evaluateJavascript(AdBlockEngine.MAXIMIZE_VIDEO_JS) { res ->
+            val mode = BrowserSmartNav.unwrapJsString(res)
+            isCssVideoMaximized = (mode == "css")
+            when (mode) {
+                "css" -> showModeHud("Video büyütüldü (Geri tuşu ile çık)")
+                "restored" -> showModeHud("Video penceresi küçültüldü")
+                "none" -> showThrottledToast("Sayfada oynatılan video veya oynatıcı çerçevesi bulunamadı.")
+            }
+        }
+    }
+
+    private fun toggleNavMode(preservePosition: Boolean) {
+        val updated = ServiceBridge.configRepository.updateConfig { cfg ->
+            val nextMode = if (cfg.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                AppConfig.NAV_MODE_CURSOR
+            } else {
+                AppConfig.NAV_MODE_SMART_FOCUS
+            }
+            cfg.copy(browserNavMode = nextMode)
+        }
+        if (preservePosition && browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
+            if (updated.browserNavMode == AppConfig.NAV_MODE_CURSOR) {
+                cursorLayout.setCursorByRatio(lastSmartFocusXRatio, lastSmartFocusYRatio)
+            } else {
+                val (xr, yr) = cursorLayout.currentRatios()
+                lastSmartFocusXRatio = xr
+                lastSmartFocusYRatio = yr
+                webView.evaluateJavascript(
+                    "window.__kumandanSmartFocusNear && window.__kumandanSmartFocusNear($xr, $yr);",
+                    null
+                )
+            }
+        }
+        showModeHud(
+            if (updated.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                "🎮 Akıllı Kumanda Modu (Basılı OK: İmleç)"
+            } else {
+                "🎯 Serbest İmleç Modu (Basılı OK: Akıllı Odak)"
+            }
+        )
     }
 
     private fun showBrowserToolsMenu() {
@@ -751,25 +984,32 @@ class BrowserActivity : AppCompatActivity() {
             2 -> "Hızlı"
             else -> "Dengeli"
         }
+        val navName = if (cfg.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+            "Akıllı Kumanda Odak"
+        } else {
+            "Serbest İmleç"
+        }
         val items = arrayOf(
             "🎬 Videoyu Tam Ekran Yap / Küçült",
+            "🎮 Kumanda Gezinme Modunu Değiştir ($navName)",
+            "🎤 Sesle Film / Dizi Ara",
             "⌨️ Sayfa İçi Metin / Arama Yaz",
+            "⌨️ Kumandan Sesli Klavyeyi Seç",
             "🔍 Sayfa Boyutu (Şu an: %${cfg.browserZoomPercent})",
             "🎯 İmleç Hızı (Şu an: $speedName)",
             "🧹 Önbellek ve Çerezleri Temizle",
-            "📥 Varsayılan Kısayolları Geri Yükle"
+            "📥 Önerilen İzleme Kısayollarını Geri Yükle"
         )
         AlertDialog.Builder(this)
             .setTitle("Tarayıcı Araçları")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> {
-                        if (browserSpeedDialPanel.visibility != View.VISIBLE) {
-                            webView.evaluateJavascript(AdBlockEngine.MAXIMIZE_VIDEO_JS, null)
-                        }
-                    }
-                    1 -> showWebInputDialog("", "")
-                    2 -> {
+                    0 -> toggleMaximizeVideo()
+                    1 -> toggleNavMode(preservePosition = true)
+                    2 -> launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
+                    3 -> showWebInputDialog("", "", "text")
+                    4 -> KeyboardSetupHelper.activateOrOpenSettings(this)
+                    5 -> {
                         val nextZoom = when (cfg.browserZoomPercent) {
                             100 -> 115
                             115 -> 130
@@ -779,7 +1019,7 @@ class BrowserActivity : AppCompatActivity() {
                         ServiceBridge.configRepository.updateConfig { it.copy(browserZoomPercent = nextZoom) }
                         Toast.makeText(this, "Sayfa boyutu: %$nextZoom", Toast.LENGTH_SHORT).show()
                     }
-                    3 -> {
+                    6 -> {
                         val nextSpeed = (cfg.cursorSpeedMode + 1) % 3
                         val name = when (nextSpeed) {
                             0 -> "Hassas"
@@ -789,18 +1029,18 @@ class BrowserActivity : AppCompatActivity() {
                         ServiceBridge.configRepository.updateConfig { it.copy(cursorSpeedMode = nextSpeed) }
                         Toast.makeText(this, "İmleç hızı: $name", Toast.LENGTH_SHORT).show()
                     }
-                    4 -> {
+                    7 -> {
                         webView.clearCache(true)
                         webView.clearHistory()
                         CookieManager.getInstance().removeAllCookies(null)
                         CookieManager.getInstance().flush()
                         Toast.makeText(this, "✅ Tarayıcı önbelleği ve çerezler temizlendi.", Toast.LENGTH_SHORT).show()
                     }
-                    5 -> {
+                    8 -> {
                         val added = ServiceBridge.configRepository.restoreDefaultBookmarks()
                         Toast.makeText(
                             this,
-                            if (added > 0) "✅ $added varsayılan kısayol eklendi." else "Varsayılan kısayollar zaten mevcut.",
+                            if (added > 0) "✅ $added izleme kısayolu eklendi." else "Tüm önerilen kısayollar zaten mevcut.",
                             Toast.LENGTH_SHORT
                         ).show()
                     }
@@ -824,6 +1064,9 @@ class BrowserActivity : AppCompatActivity() {
         rv.layoutManager = GridLayoutManager(this, 4)
         rv.adapter = speedDialAdapter
 
+        findViewById<Button>(R.id.btnSpeedDialVoice).setOnClickListener {
+            launchVoiceSearch("Film, Dizi veya Site Adı Söyleyin")
+        }
         findViewById<Button>(R.id.btnSpeedDialAdd).setOnClickListener {
             showBookmarkDialog(null)
         }
@@ -835,6 +1078,9 @@ class BrowserActivity : AppCompatActivity() {
                 webView.settings.textZoom = cfg.browserZoomPercent
                 cursorLayout.speedMode = cfg.cursorSpeedMode
                 fullscreenCursorLayout.speedMode = cfg.cursorSpeedMode
+                val navChanged = currentNavMode != cfg.browserNavMode
+                currentNavMode = cfg.browserNavMode
+                applyNavModeUi(cfg.browserNavMode, resetSmartFocus = navChanged)
                 refreshGuardButtons()
             }
         }
@@ -846,10 +1092,31 @@ class BrowserActivity : AppCompatActivity() {
         lifecycleScope.launch {
             ServiceBridge.localServerUrl.collectLatest { url ->
                 browserWebHintText.text = if (url != null) {
-                    "İpucu: Telefondan $url açarak site kısayolu ekleyebilir veya arama metni gönderebilirsiniz. Düzenlemek için kartta OK basılı tutun."
+                    "İpucu: Kartlarda OK basılı tutarak güncel adres arayabilir/düzenleyebilirsiniz. Sayfada OK basılı tutarak Akıllı Odak ↔ İmleç geçişi yapın. Web: $url"
                 } else {
-                    "İpucu: Kısayolu düzenlemek için kartta OK tuşuna basılı tutun. Yeni site eklemek için '+ Yeni Kısayol Ekle'ye basın."
+                    "İpucu: Kartlarda OK basılı tutarak güncel adres arayabilir veya düzenleyebilirsiniz. Film sitelerinde OK basılı tutarak Akıllı Odak ↔ İmleç arasında geçebilirsiniz."
                 }
+            }
+        }
+    }
+
+    private fun applyNavModeUi(navMode: Int, resetSmartFocus: Boolean) {
+        val isSmart = navMode == AppConfig.NAV_MODE_SMART_FOCUS
+        btnToggleNavMode.text = if (isSmart) "🎮 Akıllı" else "🎯 İmleç"
+        btnToggleNavMode.setBackgroundResource(
+            if (isSmart) R.drawable.tv_btn_success_selector else R.drawable.tv_focus_selector
+        )
+        if (browserSpeedDialPanel.visibility == View.VISIBLE || customVideoView != null) {
+            cursorLayout.cursorEnabled = false
+        } else {
+            cursorLayout.cursorEnabled = !isSmart
+            if (isSmart && resetSmartFocus) {
+                webView.evaluateJavascript(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS, null)
+            } else if (!isSmart) {
+                webView.evaluateJavascript(
+                    "window.__kumandanSmartClear && window.__kumandanSmartClear();",
+                    null
+                )
             }
         }
     }
@@ -873,15 +1140,24 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun showSpeedDial(visible: Boolean) {
         browserSpeedDialPanel.visibility = if (visible) View.VISIBLE else View.GONE
-        cursorLayout.cursorEnabled = !visible && customVideoView == null
         if (visible) {
+            isCssVideoMaximized = false
+            cursorLayout.cursorEnabled = false
             hideBanner()
             findViewById<RecyclerView>(R.id.speedDialRecyclerView).requestFocus()
         } else {
             hideKeyboard(browserUrlEdit)
-            cursorLayout.placeBelowTopEdge()
-            cursorLayout.requestFocus()
+            focusContentArea()
         }
+    }
+
+    private fun focusContentArea() {
+        val isSmart = currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS
+        cursorLayout.cursorEnabled = !isSmart && customVideoView == null
+        if (!isSmart) {
+            cursorLayout.placeBelowTopEdge()
+        }
+        cursorLayout.requestFocus()
     }
 
     private fun loadInput(raw: String) {
@@ -919,12 +1195,49 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun toggleHtml5VideoPlayPause() {
         runVideoJs("if (v.paused) { v.play(); } else { v.pause(); }")
-        showFullscreenHint("⏯️ Oynat / Duraklat")
+        if (customVideoView != null) {
+            showFullscreenHint("⏯️ Oynat / Duraklat")
+        } else {
+            showModeHud("⏯️ Oynat / Duraklat")
+        }
     }
 
     private fun runVideoJs(body: String) {
         val js = "(function(){try{var v=document.querySelector('video');if(v){$body}}catch(e){}})();"
         webView.evaluateJavascript(js, null)
+    }
+
+    private fun moveSmartFocus(dir: String) {
+        val js = "(function(){ if (!window.__kumandanSmartMove) return JSON.stringify({status:'none'}); return window.__kumandanSmartMove('$dir'); })();"
+        webView.evaluateJavascript(js) { res ->
+            val parsed = BrowserSmartNav.parseMoveResult(res)
+            when (parsed.status) {
+                BrowserSmartNav.MoveStatus.MOVED -> {
+                    lastSmartFocusXRatio = parsed.xRatio
+                    lastSmartFocusYRatio = parsed.yRatio
+                }
+                BrowserSmartNav.MoveStatus.TOP_EDGE -> {
+                    if (dir == "up") {
+                        btnUrlGo.requestFocus()
+                    }
+                }
+                else -> Unit
+            }
+        }
+    }
+
+    private fun activateSmartFocusedElement() {
+        val js = "(function(){ if (!window.__kumandanSmartActivate) return JSON.stringify({action:'none'}); return window.__kumandanSmartActivate(); })();"
+        webView.evaluateJavascript(js) { res ->
+            val parsed = BrowserSmartNav.parseActivateResult(res)
+            lastSmartFocusXRatio = parsed.xRatio
+            lastSmartFocusYRatio = parsed.yRatio
+            when (parsed.action) {
+                "input" -> showWebInputDialog(parsed.value, parsed.hint, parsed.inputType)
+                "tap" -> cursorLayout.dispatchTapAtRatio(webView, parsed.xRatio, parsed.yRatio)
+                else -> Unit
+            }
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -965,8 +1278,7 @@ class BrowserActivity : AppCompatActivity() {
             if (browserSpeedDialPanel.visibility != View.VISIBLE) {
                 if (toolbarFocused) {
                     hideKeyboard(browserUrlEdit)
-                    cursorLayout.placeBelowTopEdge()
-                    cursorLayout.requestFocus()
+                    focusContentArea()
                 } else {
                     btnBrowserMenu.requestFocus()
                 }
@@ -984,9 +1296,42 @@ class BrowserActivity : AppCompatActivity() {
             if (browserUrlEdit.hasFocus()) {
                 hideKeyboard(browserUrlEdit)
             }
-            cursorLayout.placeBelowTopEdge()
-            cursorLayout.requestFocus()
+            focusContentArea()
+            if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                moveSmartFocus("down")
+            }
             return true
+        }
+
+        // Universal remote media keys (work in both fullscreen & embedded page players)
+        if ((customVideoView != null || browserSpeedDialPanel.visibility != View.VISIBLE) &&
+            action == KeyEvent.ACTION_DOWN &&
+            event.repeatCount == 0
+        ) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    toggleHtml5VideoPlayPause()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                    runVideoJs("v.play();")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                    runVideoJs("v.pause();")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    runVideoJs("v.currentTime = Math.min(v.duration || 1e9, v.currentTime + 10);")
+                    if (customVideoView != null) showFullscreenHint("⏩ +10 sn") else showModeHud("⏩ +10 sn")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                    runVideoJs("v.currentTime = Math.max(0, v.currentTime - 10);")
+                    if (customVideoView != null) showFullscreenHint("⏪ -10 sn") else showModeHud("⏪ -10 sn")
+                    return true
+                }
+            }
         }
 
         if (customVideoView == null &&
@@ -1007,32 +1352,6 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         if (customVideoView != null) {
-            if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                when (keyCode) {
-                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                        toggleHtml5VideoPlayPause()
-                        return true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_PLAY -> {
-                        runVideoJs("v.play();")
-                        return true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_PAUSE -> {
-                        runVideoJs("v.pause();")
-                        return true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                        runVideoJs("v.currentTime = Math.min(v.duration || 1e9, v.currentTime + 10);")
-                        showFullscreenHint("⏩ +10 sn")
-                        return true
-                    }
-                    KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                        runVideoJs("v.currentTime = Math.max(0, v.currentTime - 10);")
-                        showFullscreenHint("⏪ -10 sn")
-                        return true
-                    }
-                }
-            }
             if (fullscreenCursorLayout.cursorEnabled) {
                 val target = customVideoView ?: fullscreenVideoContainer
                 val handled = fullscreenCursorLayout.handleDpadKeyEvent(
@@ -1069,15 +1388,49 @@ class BrowserActivity : AppCompatActivity() {
             !toolbarFocused &&
             !bannerFocused
         ) {
-            val handled = cursorLayout.handleDpadKeyEvent(
-                event = event,
-                targetView = webView,
-                allowScroll = true,
-                onTopEdgeReached = {
-                    btnUrlGo.requestFocus()
+            if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
+                    if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        smartCenterLongPressFired = false
+                        uiHandler.removeCallbacks(smartCenterLongPressRunnable)
+                        uiHandler.postDelayed(smartCenterLongPressRunnable, 500L)
+                    } else if (action == KeyEvent.ACTION_UP) {
+                        uiHandler.removeCallbacks(smartCenterLongPressRunnable)
+                        if (!smartCenterLongPressFired) {
+                            activateSmartFocusedElement()
+                        }
+                        smartCenterLongPressFired = false
+                    }
+                    return true
                 }
-            )
-            if (handled) return true
+                val dir = when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_LEFT -> "left"
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
+                    KeyEvent.KEYCODE_DPAD_UP -> "up"
+                    KeyEvent.KEYCODE_DPAD_DOWN -> "down"
+                    else -> null
+                }
+                if (dir != null) {
+                    if (action == KeyEvent.ACTION_DOWN) {
+                        val now = SystemClock.uptimeMillis()
+                        if (event.repeatCount == 0 || now - lastSmartMoveMs >= 150L) {
+                            lastSmartMoveMs = now
+                            moveSmartFocus(dir)
+                        }
+                    }
+                    return true
+                }
+            } else {
+                val handled = cursorLayout.handleDpadKeyEvent(
+                    event = event,
+                    targetView = webView,
+                    allowScroll = true,
+                    onTopEdgeReached = {
+                        btnUrlGo.requestFocus()
+                    }
+                )
+                if (handled) return true
+            }
         }
 
         return super.dispatchKeyEvent(event)
@@ -1093,7 +1446,7 @@ class BrowserActivity : AppCompatActivity() {
             setPadding(40, 24, 40, 12)
         }
         val titleInput = EditText(this).apply {
-            hint = "Site Başlığı (örn. Favori Film)"
+            hint = "Site Başlığı (örn. HDFilmCehennemi)"
             setText(existing?.title ?: defaultTitle)
             setSingleLine()
         }
@@ -1132,16 +1485,30 @@ class BrowserActivity : AppCompatActivity() {
     private fun showBookmarkOptions(bm: WebBookmark) {
         AlertDialog.Builder(this)
             .setTitle(bm.title)
-            .setItems(arrayOf("Siteyi Aç", "Düzenle", "⬅️ Sola Taşı", "➡️ Sağa Taşı", "Sil")) { _, which ->
+            .setItems(
+                arrayOf(
+                    "Siteyi Aç",
+                    "🔎 Güncel Adresi Bul (Google)",
+                    "Düzenle",
+                    "⬅️ Sola Taşı",
+                    "➡️ Sağa Taşı",
+                    "Sil"
+                )
+            ) { _, which ->
                 when (which) {
                     0 -> {
                         lastLaunchedBookmarkId = bm.id
                         loadInput(bm.url)
                     }
-                    1 -> showBookmarkDialog(bm)
-                    2 -> ServiceBridge.configRepository.moveBookmark(bm.id, -1)
-                    3 -> ServiceBridge.configRepository.moveBookmark(bm.id, +1)
-                    4 -> ServiceBridge.configRepository.deleteBookmark(bm.id)
+                    1 -> {
+                        lastLaunchedBookmarkId = bm.id
+                        val siteName = bm.title.substringBefore('(').trim()
+                        loadInput("$siteName güncel giriş adresi")
+                    }
+                    2 -> showBookmarkDialog(bm)
+                    3 -> ServiceBridge.configRepository.moveBookmark(bm.id, -1)
+                    4 -> ServiceBridge.configRepository.moveBookmark(bm.id, +1)
+                    5 -> ServiceBridge.configRepository.deleteBookmark(bm.id)
                 }
             }
             .setNegativeButton("Kapat", null)

@@ -90,7 +90,7 @@ object SonyDebloatCatalog {
     val OPTIONAL_HEAVY_STREAMING_PACKAGES: List<DebloatEntry> = listOf(
         DebloatEntry("com.amazon.amazonvideo.livingroom", "Amazon Prime Video", "Kullanılmıyorsa bellek ve kısayol tuşu tetiklemesini durdurur"),
         DebloatEntry("com.netflix.ninja", "Netflix", "Boşta ~60 MB RAM tutabilen sistem paketi"),
-        DebloatEntry("com.google.android.katniss", "Google Asistan (Sesli Arama)", "Kullanılmıyorsa ciddi RAM boşaltır (kumanda mikrofonunu kapatır)"),
+        DebloatEntry("com.google.android.katniss", "Google Asistan (Sesli Arama)", "Kullanılmıyorsa RAM boşaltır (DİKKAT: Kapatılırsa kumanda mikrofonu ve sesli klavye çalışmaz)"),
         DebloatEntry("com.google.android.youtube.tvkids", "YouTube Kids", "Önyüklü çocuk uygulaması"),
         DebloatEntry("com.rakuten.tv", "Rakuten TV", "Sony önyüklü film servisi"),
         DebloatEntry("com.plexapp.android", "Plex", "Önyüklü medya istemcisi")

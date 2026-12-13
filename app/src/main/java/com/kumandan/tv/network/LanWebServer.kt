@@ -83,6 +83,7 @@ class AndroidWebBackend(
             put("desktopUserAgent", cfg.desktopUserAgent)
             put("browserZoomPercent", cfg.browserZoomPercent)
             put("cursorSpeedMode", cfg.cursorSpeedMode)
+            put("browserNavMode", cfg.browserNavMode)
             put("webPinEnabled", cfg.webPinEnabled)
             put("otaUrl", cfg.otaUrl)
         }
@@ -218,6 +219,12 @@ class AndroidWebBackend(
             }
             if (body.has("cursorSpeedMode")) {
                 next = next.copy(cursorSpeedMode = body.optInt("cursorSpeedMode", cur.cursorSpeedMode).coerceIn(0, 2))
+            }
+            if (body.has("browserNavMode")) {
+                next = next.copy(
+                    browserNavMode = body.optInt("browserNavMode", cur.browserNavMode)
+                        .coerceIn(AppConfig.NAV_MODE_SMART_FOCUS, AppConfig.NAV_MODE_CURSOR)
+                )
             }
             if (body.has("webPinEnabled")) {
                 next = next.copy(webPinEnabled = body.optBoolean("webPinEnabled", cur.webPinEnabled))

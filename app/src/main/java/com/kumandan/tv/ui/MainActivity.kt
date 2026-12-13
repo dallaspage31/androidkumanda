@@ -36,6 +36,7 @@ import com.kumandan.tv.core.ConfigRepository
 import com.kumandan.tv.core.EmergencyResetTracker
 import com.kumandan.tv.core.KeyLearner
 import com.kumandan.tv.core.WebBookmark
+import com.kumandan.tv.keyboard.KeyboardSetupHelper
 import com.kumandan.tv.network.LanWebServer
 import com.kumandan.tv.network.OtaUpdater
 import com.kumandan.tv.service.KumandanKeepAliveService
@@ -62,10 +63,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusRulesCountText: TextView
     private lateinit var statusDeviceInfoText: TextView
     private lateinit var statusWebUrlText: TextView
+    private lateinit var statusKeyboardText: TextView
     private lateinit var btnOpenAccessibility: Button
     private lateinit var btnOpenInstallPerm: Button
     private lateinit var btnBackToLauncher: Button
     private lateinit var btnToggleLauncherTakeover: Button
+    private lateinit var btnActivateKeyboard: Button
     private lateinit var btnEmergencyReset: Button
 
     // Buttons panel
@@ -101,6 +104,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnBrowserCycleZoom: Button
     private lateinit var btnBrowserCycleCursor: Button
     private lateinit var btnBrowserClearData: Button
+    private lateinit var btnBrowserToggleNavMode: Button
 
     // Web, OTA, USB & Logs panel
     private lateinit var webAddressBanner: TextView
@@ -271,10 +275,12 @@ class MainActivity : AppCompatActivity() {
         statusRulesCountText = findViewById(R.id.statusRulesCountText)
         statusDeviceInfoText = findViewById(R.id.statusDeviceInfoText)
         statusWebUrlText = findViewById(R.id.statusWebUrlText)
+        statusKeyboardText = findViewById(R.id.statusKeyboardText)
         btnOpenAccessibility = findViewById(R.id.btnOpenAccessibility)
         btnOpenInstallPerm = findViewById(R.id.btnOpenInstallPerm)
         btnBackToLauncher = findViewById(R.id.btnBackToLauncher)
         btnToggleLauncherTakeover = findViewById(R.id.btnToggleLauncherTakeover)
+        btnActivateKeyboard = findViewById(R.id.btnActivateKeyboard)
         btnEmergencyReset = findViewById(R.id.btnEmergencyReset)
 
         btnStartLearnKey = findViewById(R.id.btnStartLearnKey)
@@ -304,6 +310,7 @@ class MainActivity : AppCompatActivity() {
         btnBrowserCycleZoom = findViewById(R.id.btnBrowserCycleZoom)
         btnBrowserCycleCursor = findViewById(R.id.btnBrowserCycleCursor)
         btnBrowserClearData = findViewById(R.id.btnBrowserClearData)
+        btnBrowserToggleNavMode = findViewById(R.id.btnBrowserToggleNavMode)
 
         webAddressBanner = findViewById(R.id.webAddressBanner)
         btnToggleWebServer = findViewById(R.id.btnToggleWebServer)
@@ -368,6 +375,14 @@ class MainActivity : AppCompatActivity() {
             ServiceBridge.configRepository.updateConfig {
                 it.copy(launcherTakeoverEnabled = !it.launcherTakeoverEnabled)
             }
+        }
+        btnActivateKeyboard.setOnClickListener {
+            KeyboardSetupHelper.activateOrOpenSettings(this)
+            refreshStatusViews(
+                ServiceBridge.configRepository.currentConfig(),
+                ServiceBridge.configRepository.currentRules(),
+                ServiceBridge.serviceConnected.value
+            )
         }
         btnEmergencyReset.setOnClickListener {
             AlertDialog.Builder(this)
@@ -675,6 +690,25 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "Temizleme hatası: ${t.message}", Toast.LENGTH_SHORT).show()
             }
         }
+        btnBrowserToggleNavMode.setOnClickListener {
+            val updated = ServiceBridge.configRepository.updateConfig { cur ->
+                val next = if (cur.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                    AppConfig.NAV_MODE_CURSOR
+                } else {
+                    AppConfig.NAV_MODE_SMART_FOCUS
+                }
+                cur.copy(browserNavMode = next)
+            }
+            Toast.makeText(
+                this,
+                if (updated.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                    "Kumanda Modu: 🎮 Akıllı TV Odak"
+                } else {
+                    "Kumanda Modu: 🎯 Serbest İmleç"
+                },
+                Toast.LENGTH_SHORT
+            ).show()
+        }
     }
 
     private fun setupWebUsbAndLogsPanel() {
@@ -971,6 +1005,22 @@ class MainActivity : AppCompatActivity() {
         val ip = LanWebServer.getLocalIpAddress()
         val url = ServiceBridge.localServerUrl.value ?: ip?.let { "http://$it:${cfg.webServerPort}" } ?: "Ağ bekleniyor"
         statusWebUrlText.text = "Yerel Web Paneli: $url"
+
+        val kbEnabled = KeyboardSetupHelper.isEnabled(this)
+        val kbDefault = KeyboardSetupHelper.isSelectedAsDefault(this)
+        statusKeyboardText.text = when {
+            kbDefault -> "Klavye (Sesli & Hafif): ✅ Varsayılan olarak aktif"
+            kbEnabled -> "Klavye (Sesli & Hafif): ⚠️ Etkin ama seçilmedi"
+            else -> "Klavye (Sesli & Hafif): Kurulu (Seçmek için aşağıya basın)"
+        }
+        btnActivateKeyboard.setBackgroundResource(
+            if (kbDefault) R.drawable.tv_btn_success_selector else R.drawable.tv_focus_selector
+        )
+        btnActivateKeyboard.text = when {
+            kbDefault -> "✓ Kumandan Hafif & Sesli Klavye (Aktif)"
+            kbEnabled -> "⌨️ Kumandan Sesli Klavyeyi Varsayılan Yap"
+            else -> "⌨️ Kumandan Hafif & Sesli Klavyeyi Seç"
+        }
     }
 
     private fun refreshButtonsPanel(cfg: AppConfig, rules: List<ButtonRule>) {
@@ -991,8 +1041,13 @@ class MainActivity : AppCompatActivity() {
             2 -> "Hızlı"
             else -> "Dengeli"
         }
+        val navLabel = if (cfg.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+            "🎮 Akıllı Odak"
+        } else {
+            "🎯 Serbest İmleç"
+        }
         browserPanelSummaryText.text =
-            "Kayıtlı Kısayol: $bookmarkCount · Reklam Engel: ${if (cfg.adBlockEnabled) "AÇIK" else "KAPALI"} · " +
+            "Kayıtlı Kısayol: $bookmarkCount · Mod: $navLabel · Reklam Engel: ${if (cfg.adBlockEnabled) "AÇIK" else "KAPALI"} · " +
             "Yakınlaştırma: %${cfg.browserZoomPercent} · İmleç: $speedLabel"
 
         btnBrowserToggleAdBlock.text = "Reklam Engelleyici: ${if (cfg.adBlockEnabled) "AÇIK" else "KAPALI"}"
@@ -1006,6 +1061,14 @@ class MainActivity : AppCompatActivity() {
         btnBrowserToggleUa.text = "Görünüm: ${if (cfg.desktopUserAgent) "Masaüstü (PC)" else "Mobil TV"}"
         btnBrowserCycleZoom.text = "Sayfa Boyutu: %${cfg.browserZoomPercent}"
         btnBrowserCycleCursor.text = "İmleç Hızı: $speedLabel"
+        btnBrowserToggleNavMode.text = "🎮 Kumanda Modu: $navLabel (Basılı OK: Değiş)"
+        btnBrowserToggleNavMode.setBackgroundResource(
+            if (cfg.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                R.drawable.tv_btn_success_selector
+            } else {
+                R.drawable.tv_focus_selector
+            }
+        )
     }
 
     private fun refreshWebPanel(cfg: AppConfig, url: String?) {

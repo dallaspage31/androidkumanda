@@ -136,14 +136,23 @@ object OtaUpdater {
                 } else if (obj.has("assets")) {
                     val assets = obj.getJSONArray("assets")
                     var foundUrl: String? = null
+                    var fallbackUrl: String? = null
                     for (i in 0 until assets.length()) {
                         val asset = assets.optJSONObject(i) ?: continue
                         val name = asset.optString("name", "")
                         if (name.endsWith(".apk", ignoreCase = true)) {
-                            foundUrl = asset.optString("browser_download_url", "").ifBlank { null }
-                            if (foundUrl != null) break
+                            val dl = asset.optString("browser_download_url", "").ifBlank { null }
+                            if (dl != null) {
+                                if (name.startsWith("Kumandan-", ignoreCase = true)) {
+                                    foundUrl = dl
+                                    break
+                                } else if (fallbackUrl == null) {
+                                    fallbackUrl = dl
+                                }
+                            }
                         }
                     }
+                    foundUrl = foundUrl ?: fallbackUrl
                     if (foundUrl == null) {
                         return@withContext OtaResult(
                             false,
