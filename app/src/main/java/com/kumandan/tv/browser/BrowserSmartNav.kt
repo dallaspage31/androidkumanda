@@ -3,8 +3,9 @@ package com.kumandan.tv.browser
 import org.json.JSONObject
 
 /**
- * Spatial D-Pad navigation + AABB nearest-edge geometry + cross-origin player bridge
- * injected into WebView pages for classic TV remote controls (Android 9 ES5 compatible).
+ * Lightweight ES5 spatial D-Pad focus engine tuned for Android 9 WebView on MediaTek MT5891.
+ * Includes exact selectors for HDFilmCehennemi, DiziBox, DiziMag, FilmMakinesi, HDFilmizle,
+ * native <select> dialog bridge, and zero-lag bounding-box filtering without mass getComputedStyle thrash.
  */
 object BrowserSmartNav {
 
@@ -16,6 +17,12 @@ object BrowserSmartNav {
         NONE
     }
 
+    data class SelectOption(
+        val label: String,
+        val value: String,
+        val selected: Boolean
+    )
+
     data class SmartMoveResult(
         val status: MoveStatus,
         val tag: String = "",
@@ -25,13 +32,15 @@ object BrowserSmartNav {
     )
 
     data class SmartActivateResult(
-        val action: String, // "input" | "tap" | "clicked" | "none"
+        val action: String, // "input" | "select" | "tap" | "clicked" | "none"
         val value: String = "",
         val hint: String = "",
         val inputType: String = "text",
         val xRatio: Float = 0.5f,
         val yRatio: Float = 0.45f,
-        val isPlayer: Boolean = false
+        val isPlayer: Boolean = false,
+        val selectTitle: String = "",
+        val selectOptions: List<SelectOption> = emptyList()
     )
 
     fun parseMoveResult(rawJson: String?): SmartMoveResult {
@@ -61,6 +70,20 @@ object BrowserSmartNav {
         val clean = unwrapJsString(rawJson) ?: return SmartActivateResult("none")
         return try {
             val obj = JSONObject(clean)
+            val opts = mutableListOf<SelectOption>()
+            val arr = obj.optJSONArray("options")
+            if (arr != null) {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    opts.add(
+                        SelectOption(
+                            label = o.optString("label", ""),
+                            value = o.optString("value", ""),
+                            selected = o.optBoolean("selected", false)
+                        )
+                    )
+                }
+            }
             SmartActivateResult(
                 action = obj.optString("action", "none"),
                 value = obj.optString("value", ""),
@@ -68,7 +91,9 @@ object BrowserSmartNav {
                 inputType = obj.optString("inputType", "text"),
                 xRatio = obj.optDouble("xRatio", 0.5).toFloat().coerceIn(0.02f, 0.98f),
                 yRatio = obj.optDouble("yRatio", 0.45).toFloat().coerceIn(0.02f, 0.98f),
-                isPlayer = obj.optBoolean("isPlayer", false)
+                isPlayer = obj.optBoolean("isPlayer", false),
+                selectTitle = obj.optString("selectTitle", "Seçenek Seç"),
+                selectOptions = opts
             )
         } catch (_: Throwable) {
             SmartActivateResult("none")
@@ -86,6 +111,53 @@ object BrowserSmartNav {
             }
         }
         return trimmed
+    }
+
+    fun buildApplySelectOptionJs(index: Int): String {
+        return """
+            (function() {
+                try {
+                    var sel = window.__kumandanLastSelect;
+                    if (!sel || !sel.options || $index < 0 || $index >= sel.options.length) return 'none';
+                    sel.selectedIndex = $index;
+                    sel.value = sel.options[$index].value;
+                    sel.dispatchEvent(new Event('change', { bubbles: true }));
+                    return 'ok';
+                } catch (e) { return 'err'; }
+            })();
+        """.trimIndent()
+    }
+
+    fun buildPauseAllMediaJs(): String {
+        return """
+            (function() {
+                try {
+                    var vids = document.querySelectorAll('video, audio');
+                    for (var i = 0; i < vids.length; i++) {
+                        try { vids[i].pause(); vids[i].muted = true; } catch (e) {}
+                    }
+                    for (var f = 0; f < (window.frames ? window.frames.length : 0); f++) {
+                        try {
+                            var fv = window.frames[f].document.querySelectorAll('video, audio');
+                            for (var k = 0; k < fv.length; k++) {
+                                fv[k].pause();
+                                fv[k].muted = true;
+                            }
+                        } catch (cross) {}
+                    }
+                    var iframes = document.querySelectorAll('iframe');
+                    for (var j = 0; j < iframes.length; j++) {
+                        try {
+                            var cw = iframes[j].contentWindow;
+                            if (cw) {
+                                cw.postMessage(JSON.stringify({ context: 'player.js', method: 'pause' }), '*');
+                                cw.postMessage({ event: 'command', func: 'pauseVideo' }, '*');
+                            }
+                        } catch (e2) {}
+                    }
+                } catch (e) {}
+            })();
+        """.trimIndent()
     }
 
     fun buildHybridPlayerCommandJs(cmd: String): String {
@@ -130,31 +202,13 @@ object BrowserSmartNav {
                         } catch (crossOrigin) {}
                     }
                     var iframes = document.querySelectorAll('iframe');
-                    var hasPlayerFrame = false;
                     for (var j = 0; j < iframes.length; j++) {
-                        var fr = iframes[j];
-                        var r = fr.getBoundingClientRect();
+                        var r = iframes[j].getBoundingClientRect();
                         if (r.width >= 180 && r.height >= 110) {
-                            hasPlayerFrame = true;
-                            try {
-                                var cw = fr.contentWindow;
-                                if (cw) {
-                                    if (c === 'toggle') {
-                                        cw.postMessage(JSON.stringify({ context: 'player.js', method: 'getPaused' }), '*');
-                                        cw.postMessage({ event: 'command', func: 'playVideo' }, '*');
-                                        cw.postMessage('playPause', '*');
-                                    } else if (c === 'play') {
-                                        cw.postMessage(JSON.stringify({ context: 'player.js', method: 'play' }), '*');
-                                        cw.postMessage({ event: 'command', func: 'playVideo' }, '*');
-                                    } else if (c === 'pause') {
-                                        cw.postMessage(JSON.stringify({ context: 'player.js', method: 'pause' }), '*');
-                                        cw.postMessage({ event: 'command', func: 'pauseVideo' }, '*');
-                                    }
-                                }
-                            } catch (e2) {}
+                            return 'iframe';
                         }
                     }
-                    return hasPlayerFrame ? 'iframe' : 'none';
+                    return 'none';
                 } catch (e) {
                     return 'none';
                 }
@@ -163,8 +217,8 @@ object BrowserSmartNav {
     }
 
     /**
-     * Pure ES5 smart spatial focus engine with AABB nearest-edge projection,
-     * Turkish streaming source selectors, lazy iframe activation, and inner scroller.
+     * Pure ES5 lightweight smart spatial focus engine.
+     * Deliberately excludes generic [data-id] containers and skips costly 500-node getComputedStyle sweeps.
      */
     const val SMART_NAV_BOOTSTRAP_JS: String = """
         (function() {
@@ -176,15 +230,12 @@ object BrowserSmartNav {
                         '.__kumandan-tv-focus { ' +
                         'outline: 3px solid #38BDF8 !important; ' +
                         'outline-offset: 2px !important; ' +
-                        'box-shadow: 0 0 0 4px rgba(7,11,20,0.92), 0 0 18px rgba(56,189,248,0.85) !important; ' +
-                        'border-radius: 6px !important; ' +
-                        'transition: outline 0.08s ease !important; ' +
+                        'border-radius: 4px !important; ' +
                         '} ' +
                         '.__kumandan-tv-player-focus { ' +
                         'outline: 4px solid #22C55E !important; ' +
                         'outline-offset: 2px !important; ' +
-                        'box-shadow: 0 0 0 5px rgba(7,11,20,0.94), 0 0 24px rgba(34,197,94,0.9) !important; ' +
-                        'border-radius: 6px !important; ' +
+                        'border-radius: 4px !important; ' +
                         '}';
                     (document.head || document.documentElement).appendChild(st);
                 }
@@ -192,25 +243,31 @@ object BrowserSmartNav {
                 var FOCUS_CLS = '__kumandan-tv-focus';
                 var PLAYER_CLS = '__kumandan-tv-player-focus';
                 var INTERACTIVE_SEL =
-                    'a[href], button, input:not([type="hidden"]), select, textarea, video, iframe, ' +
-                    '[role="button"], [role="link"], [role="tab"], [onclick], [tabindex]:not([tabindex="-1"]), ' +
-                    '.alternative-link, .alternative-links button, .nav-link, .video-parts a, .video-toolbar a, ' +
-                    '.play-btn, .play-button, .player-poster, .video-play, .episode, .server, .part, ' +
-                    '[data-video], [data-video_url], [data-trailer], [data-frame], [data-embed], [data-player], [data-id]';
+                    'a[href], button, input:not([type="hidden"]), select, textarea, video, ' +
+                    'div#video-area iframe, div#tv-spoox2 iframe, .after-player iframe, #playex iframe, iframe[allowfullscreen], iframe[src*="player"], iframe[src*="embed"], iframe[src*="fastplay"], iframe[src*="moly"], iframe[src*="japier"], ' +
+                    '[role="button"], [role="tab"], [onclick], ' +
+                    'button.alternative-link, .alternative-links button, [data-player-name], .nav-link, ' +
+                    '.video-parts a, .video-toolbar a, .video-toolbar select, div#seasons-list a, ' +
+                    'div.poster a, article.grid-box a, div.poster-long a, div.series-profile-episode-list li a, ' +
+                    '.play-btn, .play-button, .player-poster, .video-play, [data-video], [data-video_url], [data-frame], [data-embed]';
 
                 function vw() { return window.innerWidth || document.documentElement.clientWidth || 1280; }
                 function vh() { return window.innerHeight || document.documentElement.clientHeight || 720; }
 
-                function isElementVisible(el) {
-                    if (!el || !el.getBoundingClientRect) return false;
+                function isElementRectVisible(el, W, H) {
+                    if (!el || !el.getBoundingClientRect) return null;
                     var r = el.getBoundingClientRect();
-                    if (r.width < 12 || r.height < 12) return false;
-                    if (r.right < 0 || r.left > vw()) return false;
+                    if (r.width < 16 || r.height < 16) return null;
+                    if (r.right < 2 || r.left > W - 2) return null;
+                    if (r.bottom < -H * 0.35 || r.top > H * 1.35) return null;
+                    return r;
+                }
+
+                function isStyleVisible(el) {
                     var cs = window.getComputedStyle(el);
-                    if (!cs || cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) {
-                        return false;
-                    }
-                    if (cs.pointerEvents === 'none') return false;
+                    if (!cs) return false;
+                    if (cs.display === 'none' || cs.visibility === 'hidden' || cs.pointerEvents === 'none') return false;
+                    if (parseFloat(cs.opacity || '1') < 0.08) return false;
                     return true;
                 }
 
@@ -219,10 +276,11 @@ object BrowserSmartNav {
                     var tag = (el.tagName || '').toUpperCase();
                     if (tag === 'VIDEO' || tag === 'IFRAME') return true;
                     var r = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
-                    if (r && r.width >= 160 && r.height >= 90) {
+                    if (r && r.width >= 180 && r.height >= 100) {
                         var cls = (el.className && typeof el.className === 'string') ? el.className.toLowerCase() : '';
-                        if (cls.indexOf('play') >= 0 || cls.indexOf('video') >= 0) return true;
-                        if (el.querySelector && el.querySelector('video, iframe')) return true;
+                        if (cls.indexOf('player-poster') >= 0 || cls.indexOf('play-btn') >= 0 || cls.indexOf('play-button') >= 0 || cls.indexOf('video-play') >= 0) {
+                            return true;
+                        }
                     }
                     return false;
                 }
@@ -242,20 +300,20 @@ object BrowserSmartNav {
                 function collectCandidates() {
                     preparePlayerIframes();
                     var raw = document.querySelectorAll(INTERACTIVE_SEL);
-                    var list = [];
-                    var seen = [];
                     var W = vw();
-                    var maxH = vh();
+                    var H = vh();
+                    var list = [];
+                    var maxItems = 260;
 
-                    function tryAdd(el) {
-                        if (!el || el.tagName === 'IMG') return;
-                        for (var s = 0; s < seen.length; s++) {
-                            if (seen[s] === el) return;
-                        }
-                        if (!isElementVisible(el)) return;
-                        var r = el.getBoundingClientRect();
-                        if (r.bottom < -maxH * 0.45 || r.top > maxH * 1.45) return;
-                        seen.push(el);
+                    for (var i = 0; i < raw.length && list.length < maxItems; i++) {
+                        var el = raw[i];
+                        if (!el || el.tagName === 'IMG') continue;
+                        var r = isElementRectVisible(el, W, H);
+                        if (!r) continue;
+                        // Skip huge page-wrapper anchors/containers that swallow navigation
+                        if (!isPlayerElement(el) && r.width > W * 0.85 && r.height > H * 0.55) continue;
+                        if (!isStyleVisible(el)) continue;
+
                         list.push({
                             el: el,
                             rect: r,
@@ -265,22 +323,25 @@ object BrowserSmartNav {
                         });
                     }
 
-                    for (var i = 0; i < raw.length && list.length < 480; i++) {
-                        tryAdd(raw[i]);
-                    }
-
-                    // Catch custom clickable source tabs (cursor: pointer) without href/onclick attrs
-                    var extra = document.querySelectorAll('div, li, span, a:not([href])');
-                    for (var k = 0; k < extra.length && list.length < 520 && k < 500; k++) {
-                        var ex = extra[k];
-                        if (!isElementVisible(ex)) continue;
-                        var er = ex.getBoundingClientRect();
-                        if (er.height < 22 || er.height > 110 || er.width < 30 || er.width > W * 0.68) continue;
-                        if (er.bottom < -maxH * 0.3 || er.top > maxH * 1.3) continue;
-                        var ecs = window.getComputedStyle(ex);
-                        if (!ecs || ecs.cursor !== 'pointer') continue;
-                        if (ex.querySelector && ex.querySelector('a[href], button, iframe, video, input')) continue;
-                        tryAdd(ex);
+                    // Also ensure any large visible iframe player is always reachable even without known attributes
+                    var frames = document.querySelectorAll('iframe');
+                    for (var f = 0; f < frames.length; f++) {
+                        var fr = frames[f];
+                        var frRect = isElementRectVisible(fr, W, H);
+                        if (!frRect || frRect.width < 180 || frRect.height < 110) continue;
+                        var dup = false;
+                        for (var k = 0; k < list.length; k++) {
+                            if (list[k].el === fr) { dup = true; break; }
+                        }
+                        if (!dup && isStyleVisible(fr)) {
+                            list.push({
+                                el: fr,
+                                rect: frRect,
+                                cx: (frRect.left + frRect.right) / 2,
+                                cy: (frRect.top + frRect.bottom) / 2,
+                                isPlayer: true
+                            });
+                        }
                     }
                     return list;
                 }
@@ -307,9 +368,9 @@ object BrowserSmartNav {
                     if (!el || !el.getBoundingClientRect) return;
                     var r = el.getBoundingClientRect();
                     var H = vh();
-                    if (r.top < 72 || r.bottom > H - 72) {
-                        var delta = (r.top + r.bottom) / 2 - H * 0.44;
-                        window.__kumandanScrollBy(Math.round(delta));
+                    if (r.top < 24 || r.bottom > H - 24) {
+                        var targetDelta = Math.round((r.top + r.bottom) / 2 - H * 0.42);
+                        window.__kumandanScrollBy(targetDelta);
                     }
                 }
 
@@ -323,47 +384,9 @@ object BrowserSmartNav {
                     };
                 }
 
-                function findScrollableContainer(dy) {
-                    var rootScroll = document.scrollingElement || document.documentElement || document.body;
-                    if (rootScroll) {
-                        var maxRoot = rootScroll.scrollHeight - rootScroll.clientHeight;
-                        if (maxRoot > 20) {
-                            if ((dy > 0 && rootScroll.scrollTop < maxRoot - 2) || (dy < 0 && rootScroll.scrollTop > 2)) {
-                                return rootScroll;
-                            }
-                        }
-                    }
-                    var divs = document.querySelectorAll('div, main, section');
-                    var best = null;
-                    var bestArea = 0;
-                    for (var i = 0; i < Math.min(divs.length, 250); i++) {
-                        var d = divs[i];
-                        var cs = window.getComputedStyle(d);
-                        if (!cs) continue;
-                        var ov = cs.overflowY;
-                        if (ov !== 'auto' && ov !== 'scroll') continue;
-                        if (d.scrollHeight <= d.clientHeight + 24) continue;
-                        if ((dy > 0 && d.scrollTop >= d.scrollHeight - d.clientHeight - 2) || (dy < 0 && d.scrollTop <= 2)) continue;
-                        var area = d.clientWidth * d.clientHeight;
-                        if (area > bestArea) {
-                            bestArea = area;
-                            best = d;
-                        }
-                    }
-                    return best;
-                }
-
                 window.__kumandanScrollBy = function(dyPx) {
-                    var beforeY = window.pageYOffset || document.documentElement.scrollTop || 0;
                     window.scrollBy(0, dyPx);
-                    var afterY = window.pageYOffset || document.documentElement.scrollTop || 0;
-                    if (Math.abs(afterY - beforeY) >= 2) return 'window';
-                    var c = findScrollableContainer(dyPx);
-                    if (c) {
-                        c.scrollTop = c.scrollTop + dyPx;
-                        return 'container';
-                    }
-                    return 'edge';
+                    return 'ok';
                 };
 
                 window.__kumandanSmartClear = function() {
@@ -431,7 +454,7 @@ object BrowserSmartNav {
                 window.__kumandanSmartMove = function(dir) {
                     var cands = collectCandidates();
                     var curEl = window.__kumandanFocusedEl;
-                    if (curEl && (!document.contains(curEl) || !isElementVisible(curEl))) {
+                    if (curEl && (!document.contains(curEl) || !isElementRectVisible(curEl, vw(), vh()))) {
                         curEl = null;
                         window.__kumandanFocusedEl = null;
                     }
@@ -441,9 +464,7 @@ object BrowserSmartNav {
                         if (!first) {
                             if (dir === 'up') {
                                 var topY = window.pageYOffset || document.documentElement.scrollTop || 0;
-                                if (topY <= 8 && !findScrollableContainer(-100)) {
-                                    return JSON.stringify({ status: 'top_edge' });
-                                }
+                                if (topY <= 8) return JSON.stringify({ status: 'top_edge' });
                                 window.__kumandanScrollBy(-Math.round(vh() * 0.55));
                                 return JSON.stringify({ status: 'scrolled_up' });
                             }
@@ -472,10 +493,12 @@ object BrowserSmartNav {
                     var best = null;
                     var bestScore = 1e12;
 
-                    // AABB nearest-edge projection ensures wide iframes directly below left-aligned source tabs are never skipped
                     for (var i = 0; i < cands.length; i++) {
                         var c = cands[i];
                         if (c.el === curEl) continue;
+                        if (curEl.contains && curEl.contains(c.el) && !c.isPlayer) continue;
+                        if (c.el.contains && c.el.contains(curEl) && !c.isPlayer) continue;
+
                         var primary = 0;
                         var ortho = 0;
                         var hasOverlap = false;
@@ -486,32 +509,32 @@ object BrowserSmartNav {
                             hasOverlap = overlap1D(curR.top, curR.bottom, c.rect.top, c.rect.bottom) > 2;
                             ortho = hasOverlap
                                 ? Math.abs(c.cy - curCy) * 0.08
-                                : gap1D(curR.top, curR.bottom, c.rect.top, c.rect.bottom) * 2.4 + 40;
+                                : gap1D(curR.top, curR.bottom, c.rect.top, c.rect.bottom) * 2.5 + 45;
                         } else if (dir === 'right') {
                             if (c.cx <= curCx + 4 || c.rect.right <= curR.right + 4) continue;
                             primary = Math.max(0, c.rect.left - curR.right);
                             hasOverlap = overlap1D(curR.top, curR.bottom, c.rect.top, c.rect.bottom) > 2;
                             ortho = hasOverlap
                                 ? Math.abs(c.cy - curCy) * 0.08
-                                : gap1D(curR.top, curR.bottom, c.rect.top, c.rect.bottom) * 2.4 + 40;
+                                : gap1D(curR.top, curR.bottom, c.rect.top, c.rect.bottom) * 2.5 + 45;
                         } else if (dir === 'up') {
                             if (c.cy >= curCy - 4 || c.rect.top >= curR.top - 4) continue;
                             primary = Math.max(0, curR.top - c.rect.bottom);
                             hasOverlap = overlap1D(curR.left, curR.right, c.rect.left, c.rect.right) > 2;
                             ortho = hasOverlap
                                 ? Math.abs(c.cx - curCx) * 0.06
-                                : gap1D(curR.left, curR.right, c.rect.left, c.rect.right) * 2.2 + 45;
+                                : gap1D(curR.left, curR.right, c.rect.left, c.rect.right) * 2.3 + 50;
                         } else if (dir === 'down') {
                             if (c.cy <= curCy + 4 || c.rect.bottom <= curR.bottom + 4) continue;
                             primary = Math.max(0, c.rect.top - curR.bottom);
                             hasOverlap = overlap1D(curR.left, curR.right, c.rect.left, c.rect.right) > 2;
                             ortho = hasOverlap
                                 ? Math.abs(c.cx - curCx) * 0.06
-                                : gap1D(curR.left, curR.right, c.rect.left, c.rect.right) * 2.2 + 45;
+                                : gap1D(curR.left, curR.right, c.rect.left, c.rect.right) * 2.3 + 50;
                         }
 
                         var score = primary + ortho;
-                        if (c.isPlayer && hasOverlap) score -= 12;
+                        if (c.isPlayer && hasOverlap) score -= 18;
                         if (score < bestScore) {
                             bestScore = score;
                             best = c;
@@ -533,36 +556,11 @@ object BrowserSmartNav {
 
                     if (dir === 'down') {
                         window.__kumandanScrollBy(Math.round(vh() * 0.55));
-                        var afterDown = collectCandidates();
-                        var nextEl = null;
-                        var minTop = 1e9;
-                        for (var dIdx = 0; dIdx < afterDown.length; dIdx++) {
-                            var cd = afterDown[dIdx];
-                            if (cd.el === curEl) continue;
-                            if (cd.rect.top >= 40 && cd.rect.top < vh() - 20 && cd.rect.top < minTop) {
-                                minTop = cd.rect.top;
-                                nextEl = cd;
-                            }
-                        }
-                        if (nextEl) {
-                            setFocused(nextEl.el);
-                            var rtD = ratiosFor(nextEl.el);
-                            return JSON.stringify({
-                                status: 'moved',
-                                tag: nextEl.el.tagName || '',
-                                xRatio: rtD.xRatio,
-                                yRatio: rtD.yRatio,
-                                isPlayer: !!nextEl.isPlayer
-                            });
-                        }
                         return JSON.stringify({ status: 'scrolled_down' });
                     }
-
                     if (dir === 'up') {
                         var pageY = window.pageYOffset || document.documentElement.scrollTop || 0;
-                        if (pageY <= 10 && !findScrollableContainer(-100)) {
-                            return JSON.stringify({ status: 'top_edge' });
-                        }
+                        if (pageY <= 10) return JSON.stringify({ status: 'top_edge' });
                         window.__kumandanScrollBy(-Math.round(vh() * 0.55));
                         return JSON.stringify({ status: 'scrolled_up' });
                     }
@@ -612,6 +610,26 @@ object BrowserSmartNav {
                         });
                     }
 
+                    if ((el.tagName || '').toUpperCase() === 'SELECT' && el.options && el.options.length > 0) {
+                        window.__kumandanLastSelect = el;
+                        var opts = [];
+                        for (var o = 0; o < el.options.length; o++) {
+                            opts.push({
+                                label: el.options[o].text || el.options[o].label || el.options[o].value || '',
+                                value: el.options[o].value || '',
+                                selected: !!el.options[o].selected
+                            });
+                        }
+                        return JSON.stringify({
+                            action: 'select',
+                            selectTitle: el.getAttribute('aria-label') || el.name || 'Kaynak / Bölüm Seç',
+                            options: opts,
+                            xRatio: rt.xRatio,
+                            yRatio: rt.yRatio,
+                            isPlayer: false
+                        });
+                    }
+
                     var playerFlag = isPlayerElement(el);
                     if (playerFlag) {
                         var ds = el.getAttribute && el.getAttribute('data-src');
@@ -628,10 +646,6 @@ object BrowserSmartNav {
                     }
 
                     try { el.focus(); } catch (e) {}
-                    try {
-                        el.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, view: window }));
-                        el.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, view: window }));
-                    } catch (e) {}
                     try { el.click(); } catch (e) {}
                     return JSON.stringify({
                         action: 'clicked',
@@ -643,15 +657,14 @@ object BrowserSmartNav {
 
                 window.__kumandanFocusAndActivatePlayer = function() {
                     preparePlayerIframes();
-                    var targets = document.querySelectorAll('video, iframe, #video-area iframe, .after-player iframe, .player-poster, .play-btn, .play-button');
+                    var targets = document.querySelectorAll('video, div#video-area iframe, div#tv-spoox2 iframe, .after-player iframe, #playex iframe, iframe, .player-poster, .play-btn, .play-button');
                     var best = null;
                     var bestArea = 0;
                     for (var i = 0; i < targets.length; i++) {
                         var t = targets[i];
-                        if (!isElementVisible(t)) continue;
                         var r = t.getBoundingClientRect();
                         var area = r.width * r.height;
-                        if (r.width >= 160 && r.height >= 90 && area > bestArea) {
+                        if (r.width >= 160 && r.height >= 90 && area > bestArea && isStyleVisible(t)) {
                             bestArea = area;
                             best = t;
                         }
@@ -678,11 +691,9 @@ object BrowserSmartNav {
                     var y = Math.round((yRatio || 0.5) * vh());
                     var el = document.elementFromPoint(x, y);
                     if (!el) return 'none';
-                    if (el.closest && el.closest(INTERACTIVE_SEL)) return 'clickable';
-                    var cs = window.getComputedStyle(el);
-                    if (cs && cs.cursor === 'pointer') return 'clickable';
                     var tag = (el.tagName || '').toUpperCase();
-                    if (tag === 'A' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'VIDEO' || tag === 'IFRAME') return 'clickable';
+                    if (tag === 'A' || tag === 'BUTTON' || tag === 'INPUT' || tag === 'SELECT' || tag === 'VIDEO' || tag === 'IFRAME') return 'clickable';
+                    if (el.closest && el.closest('a[href], button, input, select, [role="button"], .alternative-link, .video-parts a')) return 'clickable';
                     return 'none';
                 };
             } catch (e) {}

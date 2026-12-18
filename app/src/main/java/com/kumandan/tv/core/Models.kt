@@ -49,7 +49,9 @@ data class WatchHistoryItem(
     val url: String,
     val title: String,
     val siteName: String,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L
 )
 
 data class DetectedKeyEvent(
@@ -81,6 +83,7 @@ data class AppConfig(
     val browserZoomPercent: Int = 100,
     val cursorSpeedMode: Int = 1, // 0 = Hassas, 1 = Dengeli, 2 = Hızlı
     val browserNavMode: Int = NAV_MODE_SMART_FOCUS, // 0 = Akıllı TV Odak, 1 = İmleç Modu
+    val autoNativePlayer: Boolean = true,
     val webServerEnabled: Boolean = true,
     val webServerPort: Int = 8765,
     val webPinEnabled: Boolean = false,
@@ -132,10 +135,11 @@ data class AppConfig(
 
         val DEFAULT_BOOKMARKS = listOf(
             WebBookmark("bm_hdfc", "HDFilmCehennemi", "https://www.hdfilmcehennemi.nl", "#EF4444"),
+            WebBookmark("bm_dizibox", "DiziBOX (Yabancı Dizi)", "https://www.dizibox.live", "#8B5CF6"),
+            WebBookmark("bm_dizimag", "DiziMag", "https://dizimag.you", "#A855F7"),
             WebBookmark("bm_filmmakinesi", "FilmMakinesi (1080p)", "https://filmmakinesi.to", "#F59E0B"),
             WebBookmark("bm_hdfilmizle", "HDFilmizle", "https://www.hdfilmizle.to", "#E11D48"),
             WebBookmark("bm_jetfilm", "JetFilmizle", "https://jetfilmizle2.biz", "#0EA5E9"),
-            WebBookmark("bm_dizibox", "DiziBOX (Yabancı Dizi)", "https://www.dizibox.live", "#8B5CF6"),
             WebBookmark("bm_dizipal", "Dizipal (Dizi & Platform)", "https://dizipal2165.com", "#10B981"),
             WebBookmark("bm_dizigom", "Dizigom (Full HD Dizi)", "https://dizigom2.biz", "#06B6D4"),
             WebBookmark("bm_ddizi", "DDizi (Yerli Dizi)", "https://www.ddizi.tel", "#F97316")

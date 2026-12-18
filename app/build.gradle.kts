@@ -11,8 +11,8 @@ android {
         applicationId = "com.kumandan.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "3.3.0"
+        versionCode = 9
+        versionName = "4.0.0"
     }
 
     val localKeystore = rootProject.file("keystore/kumandan-release.jks")
@@ -70,11 +70,21 @@ android {
     }
 }
 
+configurations.all {
+    resolutionStrategy {
+        force("com.google.guava:guava:32.0.1-jre")
+        force("com.google.guava:failureaccess:1.0.1")
+        force("com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava")
+    }
+}
+
 dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

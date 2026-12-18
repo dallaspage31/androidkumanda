@@ -32,7 +32,12 @@ class WatchHistoryAdapter(
             setStroke((1.5f * density).toInt(), Color.parseColor("#38BDF8"))
         }
         holder.titleText.text = item.title
-        holder.siteText.text = "${item.siteName} · Devam Et"
+        holder.siteText.text = if (item.positionMs >= 15_000L) {
+            val pos = com.kumandan.tv.browser.StreamSniffer.formatTimeMs(item.positionMs)
+            "${item.siteName} · $pos'te kaldın"
+        } else {
+            "${item.siteName} · Devam Et"
+        }
 
         holder.itemView.animate().cancel()
         val initialScale = if (holder.itemView.isFocused) 1.04f else 1.0f

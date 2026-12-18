@@ -1,0 +1,355 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/playerRoot"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#000000"
+    android:keepScreenOn="true">
+
+    <!-- Hardware SurfaceView (zero extra GPU copy on MediaTek MT5891 / Mali-T860) -->
+    <FrameLayout
+        android:id="@+id/playerSurfaceContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:layout_gravity="center">
+
+        <SurfaceView
+            android:id="@+id/playerSurfaceView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:layout_gravity="center" />
+    </FrameLayout>
+
+    <!-- Native subtitle cue renderer -->
+    <TextView
+        android:id="@+id/playerSubtitleText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginStart="64dp"
+        android:layout_marginEnd="64dp"
+        android:layout_marginBottom="46dp"
+        android:background="#99000000"
+        android:gravity="center"
+        android:paddingStart="12dp"
+        android:paddingTop="4dp"
+        android:paddingEnd="12dp"
+        android:paddingBottom="4dp"
+        android:shadowColor="#000000"
+        android:shadowDx="0"
+        android:shadowDy="2"
+        android:shadowRadius="4"
+        android:textColor="#FFFFFF"
+        android:textSize="22sp"
+        android:visibility="gone" />
+
+    <!-- Center Buffering Spinner -->
+    <LinearLayout
+        android:id="@+id/playerLoadingOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/hud_bg"
+        android:gravity="center"
+        android:orientation="vertical"
+        android:paddingStart="26dp"
+        android:paddingTop="18dp"
+        android:paddingEnd="26dp"
+        android:paddingBottom="18dp"
+        android:visibility="visible">
+
+        <ProgressBar
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:indeterminate="true" />
+
+        <TextView
+            android:id="@+id/playerLoadingText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Donanım oynatıcı hazırlanıyor..."
+            android:textColor="#F8FAFC"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- Brief Action / Seek HUD Pill -->
+    <TextView
+        android:id="@+id/playerHudBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="36dp"
+        android:background="@drawable/hud_bg"
+        android:paddingStart="22dp"
+        android:paddingTop="10dp"
+        android:paddingEnd="22dp"
+        android:paddingBottom="10dp"
+        android:textColor="#F8FAFC"
+        android:textSize="18sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
+    <!-- Error / Recovery Overlay -->
+    <LinearLayout
+        android:id="@+id/playerErrorOverlay"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/tv_card_bg"
+        android:gravity="center"
+        android:maxWidth="620dp"
+        android:orientation="vertical"
+        android:padding="28dp"
+        android:visibility="gone">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="⚠️ Yayın Başlatılamadı"
+            android:textColor="#FCD34D"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/playerErrorDetail"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:gravity="center"
+            android:text="Kaynak jetonu süresi dolmuş veya bu sunucu dış bağlantıyı engelliyor olabilir."
+            android:textColor="#CBD5E1"
+            android:textSize="14sp" />
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="20dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnErrorRetry"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginEnd="10dp"
+                android:text="↻ Tekrar Dene" />
+
+            <Button
+                android:id="@+id/btnErrorExternal"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginEnd="10dp"
+                android:text="↔ Dış Oynatıcı" />
+
+            <Button
+                android:id="@+id/btnErrorBackToBrowser"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:text="← Tarayıcıya Dön" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Full TV OSD Controls -->
+    <FrameLayout
+        android:id="@+id/playerOsdContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone">
+
+        <!-- Top Header Bar -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top"
+            android:background="#CC070B14"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="48dp"
+            android:paddingTop="24dp"
+            android:paddingEnd="48dp"
+            android:paddingBottom="18dp">
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/playerTitleText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:textColor="#F8FAFC"
+                    android:textSize="22sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/playerMetaText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Yerel Donanım Oynatıcı · HLS"
+                    android:textColor="#38BDF8"
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/playerClockBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/hud_bg"
+                android:paddingStart="14dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="14dp"
+                android:paddingBottom="6dp"
+                android:text="HW · 0 MB JS"
+                android:textColor="#86EFAC"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Bottom Controls Bar -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom"
+            android:background="#E0070B14"
+            android:orientation="vertical"
+            android:paddingStart="48dp"
+            android:paddingTop="18dp"
+            android:paddingEnd="48dp"
+            android:paddingBottom="28dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/playerTimeCurrent"
+                    android:layout_width="76dp"
+                    android:layout_height="wrap_content"
+                    android:text="00:00"
+                    android:textColor="#F8FAFC"
+                    android:textSize="15sp"
+                    android:textStyle="bold" />
+
+                <ProgressBar
+                    android:id="@+id/playerProgressBar"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="0dp"
+                    android:layout_height="12dp"
+                    android:layout_marginStart="12dp"
+                    android:layout_marginEnd="12dp"
+                    android:layout_weight="1"
+                    android:max="1000"
+                    android:progressDrawable="@android:drawable/progress_horizontal"
+                    android:progressTint="#38BDF8"
+                    android:secondaryProgressTint="#475569" />
+
+                <TextView
+                    android:id="@+id/playerTimeTotal"
+                    android:layout_width="76dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="end"
+                    android:text="00:00"
+                    android:textColor="#94A3B8"
+                    android:textSize="15sp" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnPlayerPlayPause"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="⏸ Duraklat" />
+
+                <Button
+                    android:id="@+id/btnPlayerRwd"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="⏪ -30s" />
+
+                <Button
+                    android:id="@+id/btnPlayerFwd"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="⏩ +30s" />
+
+                <Button
+                    android:id="@+id/btnPlayerRestart"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="↺ Baştan" />
+
+                <Button
+                    android:id="@+id/btnPlayerQuality"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="🎞 Kalite" />
+
+                <Button
+                    android:id="@+id/btnPlayerAudio"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="🔊 Ses" />
+
+                <Button
+                    android:id="@+id/btnPlayerSubtitle"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="CC Altyazı" />
+
+                <Button
+                    android:id="@+id/btnPlayerExternal"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="↔ Dış" />
+
+                <Button
+                    android:id="@+id/btnPlayerBack"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:text="← Geri" />
+            </LinearLayout>
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="OK: Oynat/Duraklat · ◀/▶: ±10 sn (basılı tut: hızlı sar) · ▲/▼: Menüyü aç/kapat · Geri: Bölüme dön"
+                android:textColor="#64748B"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

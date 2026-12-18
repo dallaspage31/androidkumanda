@@ -108,13 +108,24 @@ class KeyboardLayoutModelTest {
         val jsToggle = BrowserSmartNav.buildHybridPlayerCommandJs("toggle")
         assertTrue(jsToggle.contains("var c = 'toggle'"))
         assertTrue(jsToggle.contains("window.frames"))
-        assertTrue(jsToggle.contains("postMessage"))
+        assertTrue(jsToggle.contains("return 'iframe'"))
 
         val jsFwd = BrowserSmartNav.buildHybridPlayerCommandJs("fwd")
         assertTrue(jsFwd.contains("var c = 'fwd'"))
         assertTrue(jsFwd.contains("currentTime"))
 
-        assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains(".alternative-link"))
+        val selectAct = BrowserSmartNav.parseActivateResult(
+            "\"{\\\"action\\\":\\\"select\\\",\\\"selectTitle\\\":\\\"Kaynak\\\",\\\"options\\\":[{\\\"label\\\":\\\"Moly\\\",\\\"value\\\":\\\"/2/\\\",\\\"selected\\\":true}]}\""
+        )
+        assertEquals("select", selectAct.action)
+        assertEquals(1, selectAct.selectOptions.size)
+        assertEquals("Moly", selectAct.selectOptions[0].label)
+        assertTrue(selectAct.selectOptions[0].selected)
+
+        assertFalse("Generic [data-id] wrapper trap must not be in INTERACTIVE_SEL", BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("[data-id]"))
+        assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("button.alternative-link"))
+        assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains(".video-toolbar select"))
+        assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("div#tv-spoox2 iframe"))
         assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("__kumandanFocusAndActivatePlayer"))
         assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("preparePlayerIframes"))
     }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,6 +17,11 @@ import android.widget.FrameLayout
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/**
+ * Lightweight, precision arrow cursor overlay tuned for classic TV remotes
+ * on low-headroom SoCs (MediaTek MT5891 / 2 GB RAM).
+ * Uses a calm 30fps tick, throttled edge scrolling, and sticky-key release guards.
+ */
 class TvCursorLayout @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -55,6 +61,7 @@ class TvCursorLayout @JvmOverloads constructor(
     private var activeDirY: Int = 0
     private var holdSteps: Int = 0
     private var clickPulseAlpha: Int = 0
+    private var lastEdgeScrollMs: Long = 0L
 
     private var centerLongPressFired: Boolean = false
     private var attachedTargetView: View? = null
@@ -62,27 +69,29 @@ class TvCursorLayout @JvmOverloads constructor(
     private var onTopEdgeCallback: (() -> Unit)? = null
 
     private val handler = Handler(Looper.getMainLooper())
+    private val arrowPath = Path()
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#38BDF8")
+        color = Color.parseColor("#FFFFFF")
         style = Paint.Style.FILL
     }
     private val clickableFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#22C55E")
+        color = Color.parseColor("#4ADE80")
         style = Paint.Style.FILL
     }
     private val clickableHaloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#86EFAC")
         style = Paint.Style.STROKE
-        strokeWidth = 2.2f * density
+        strokeWidth = 1.8f * density
     }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#0B0F17")
+        color = Color.parseColor("#070B14")
         style = Paint.Style.STROKE
-        strokeWidth = 3f * density
+        strokeWidth = 2.4f * density
+        strokeJoin = Paint.Join.ROUND
     }
     private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#7DD3FC")
+        color = Color.parseColor("#38BDF8")
         style = Paint.Style.STROKE
         strokeWidth = 2.5f * density
     }
@@ -101,20 +110,20 @@ class TvCursorLayout @JvmOverloads constructor(
         }
     }
 
+    // 33ms (~30fps) avoids starving the Android 9 UI thread while keeping motion crisp and controllable
     private val moveRunnable = object : Runnable {
         override fun run() {
             if (!cursorEnabled || (activeDirX == 0 && activeDirY == 0)) return
             holdSteps++
             val mult = speedMultiplier()
-            // Gentle ease-in during first 12 ticks so short holds never overshoot links/buttons
-            val rawSpeed = if (holdSteps <= 12) {
-                5.5f + holdSteps * 0.55f
-            } else {
-                12.1f + (holdSteps - 12) * 0.9f
+            val rawSpeed = when {
+                holdSteps <= 6 -> 4.5f + holdSteps * 0.7f
+                holdSteps <= 16 -> 8.7f + (holdSteps - 6) * 1.1f
+                else -> 19.7f + (holdSteps - 16) * 0.8f
             }
-            val speed = min(22f * mult * density, rawSpeed * mult * density)
+            val speed = min(30f * mult * density, rawSpeed * mult * density)
             stepCursor(activeDirX * speed, activeDirY * speed)
-            handler.postDelayed(this, 16L)
+            handler.postDelayed(this, TICK_INTERVAL_MS)
         }
     }
 
@@ -122,10 +131,26 @@ class TvCursorLayout @JvmOverloads constructor(
         super.onSizeChanged(w, h, oldw, oldh)
         if (w > 0 && h > 0 && (cursorX < 0f || cursorY < 0f)) {
             cursorX = w * 0.5f
-            cursorY = h * 0.45f
+            cursorY = h * 0.42f
         } else if (w > 0 && h > 0) {
             cursorX = cursorX.coerceIn(0f, w.toFloat())
             cursorY = cursorY.coerceIn(0f, h.toFloat())
+        }
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) {
+            stopTicker()
+            cancelCursorLongPress()
+        }
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility != View.VISIBLE) {
+            stopTicker()
+            cancelCursorLongPress()
         }
     }
 
@@ -133,7 +158,7 @@ class TvCursorLayout @JvmOverloads constructor(
         super.dispatchDraw(canvas)
         if (!cursorEnabled || width == 0 || height == 0) return
 
-        val pad = 6f * density
+        val pad = 3f * density
         val maxW = (width - pad).coerceAtLeast(pad)
         val maxH = (height - pad).coerceAtLeast(pad)
         val x = cursorX.coerceIn(pad, maxW)
@@ -141,19 +166,29 @@ class TvCursorLayout @JvmOverloads constructor(
 
         if (clickPulseAlpha > 0) {
             ringPaint.alpha = clickPulseAlpha
-            canvas.drawCircle(x, y, 22f * density, ringPaint)
-            clickPulseAlpha = (clickPulseAlpha - 25).coerceAtLeast(0)
-            if (clickPulseAlpha > 0) postInvalidateOnAnimation()
+            canvas.drawCircle(x, y, 18f * density, ringPaint)
+            clickPulseAlpha = (clickPulseAlpha - 35).coerceAtLeast(0)
+            if (clickPulseAlpha > 0) postInvalidateDelayed(33L)
         }
 
         if (overClickableTarget) {
-            canvas.drawCircle(x, y, 16f * density, clickableHaloPaint)
-            canvas.drawCircle(x, y, 11f * density, strokePaint)
-            canvas.drawCircle(x, y, 9f * density, clickableFillPaint)
-        } else {
-            canvas.drawCircle(x, y, 11f * density, strokePaint)
-            canvas.drawCircle(x, y, 9f * density, fillPaint)
+            canvas.drawCircle(x, y, 10f * density, clickableHaloPaint)
         }
+
+        // Crisp classic arrow pointer whose tip is the exact click coordinate (x, y)
+        val s = 1.15f * density
+        arrowPath.reset()
+        arrowPath.moveTo(x, y)
+        arrowPath.lineTo(x, y + 20f * s)
+        arrowPath.lineTo(x + 5.2f * s, y + 15.2f * s)
+        arrowPath.lineTo(x + 9.2f * s, y + 23f * s)
+        arrowPath.lineTo(x + 12.2f * s, y + 21.5f * s)
+        arrowPath.lineTo(x + 8.3f * s, y + 14f * s)
+        arrowPath.lineTo(x + 14.5f * s, y + 14f * s)
+        arrowPath.close()
+
+        canvas.drawPath(arrowPath, if (overClickableTarget) clickableFillPaint else fillPaint)
+        canvas.drawPath(arrowPath, strokePaint)
     }
 
     fun currentRatios(): Pair<Float, Float> {
@@ -164,7 +199,7 @@ class TvCursorLayout @JvmOverloads constructor(
 
     fun setCursorByRatio(xRatio: Float, yRatio: Float) {
         if (width <= 0 || height <= 0) return
-        val pad = 6f * density
+        val pad = 4f * density
         cursorX = (xRatio.coerceIn(0.02f, 0.98f) * width).coerceIn(pad, (width - pad).coerceAtLeast(pad))
         cursorY = (yRatio.coerceIn(0.02f, 0.98f) * height).coerceIn(pad, (height - pad).coerceAtLeast(pad))
         invalidate()
@@ -183,7 +218,7 @@ class TvCursorLayout @JvmOverloads constructor(
         stopTicker()
         cancelCursorLongPress()
         val minMargin = 4f * density
-        val targetY = 48f * density
+        val targetY = 52f * density
         cursorY = if (height > minMargin * 2) {
             targetY.coerceIn(minMargin, height - minMargin)
         } else {
@@ -221,7 +256,7 @@ class TvCursorLayout @JvmOverloads constructor(
                 centerLongPressFired = false
                 if (onLongPressCenter != null) {
                     handler.removeCallbacks(longPressRunnable)
-                    handler.postDelayed(longPressRunnable, 500L)
+                    handler.postDelayed(longPressRunnable, 550L)
                 }
             } else if (action == KeyEvent.ACTION_UP) {
                 cancelCursorLongPress()
@@ -247,14 +282,14 @@ class TvCursorLayout @JvmOverloads constructor(
                 activeDirY = dy
                 holdSteps = 0
                 val tapDp = when (speedMode) {
-                    0 -> 7f
-                    2 -> 16f
-                    else -> 11f
+                    0 -> 6f
+                    2 -> 13f
+                    else -> 9f
                 }
                 val initialStep = tapDp * density
                 stepCursor(dx * initialStep, dy * initialStep)
                 handler.removeCallbacks(moveRunnable)
-                handler.postDelayed(moveRunnable, 16L)
+                handler.postDelayed(moveRunnable, 130L)
             }
             return true
         } else if (action == KeyEvent.ACTION_UP) {
@@ -268,31 +303,40 @@ class TvCursorLayout @JvmOverloads constructor(
     private fun stepCursor(deltaX: Float, deltaY: Float) {
         val w = width.toFloat().coerceAtLeast(1f)
         val h = height.toFloat().coerceAtLeast(1f)
-        val edgePad = 4f * density
-        val scrollThreshold = 72f * density
-        val scrollStep = (24f * density).roundToInt()
+        val edgePad = 3f * density
+        val scrollThreshold = 68f * density
+        val scrollStep = (54f * density).roundToInt()
         val targetView = attachedTargetView
+        val now = SystemClock.uptimeMillis()
 
         val nextX = (cursorX + deltaX).coerceIn(edgePad, (w - edgePad).coerceAtLeast(edgePad))
         var nextY = cursorY + deltaY
 
         if (deltaY > 0 && nextY > h - scrollThreshold && allowScrollOnEdges && targetView != null) {
-            targetView.scrollBy(0, scrollStep)
-            externalJsScroll?.invoke(scrollStep)
+            if (now - lastEdgeScrollMs >= EDGE_SCROLL_THROTTLE_MS) {
+                lastEdgeScrollMs = now
+                targetView.scrollBy(0, scrollStep)
+                externalJsScroll?.invoke(scrollStep)
+            }
         } else if (deltaY < 0 && nextY < scrollThreshold && targetView != null) {
-            if (allowScrollOnEdges && targetView.scrollY > 0) {
-                targetView.scrollBy(0, -scrollStep)
-                externalJsScroll?.invoke(-scrollStep)
-            } else if (nextY <= edgePad) {
-                val cb = onTopEdgeCallback
-                if (cb != null) {
-                    stopTicker()
-                    cursorY = (12f * density).coerceIn(edgePad, (h - edgePad).coerceAtLeast(edgePad))
-                    invalidate()
-                    cb.invoke()
-                    return
+            if (nextY <= edgePad) {
+                if (targetView.scrollY <= 4) {
+                    val cb = onTopEdgeCallback
+                    if (cb != null) {
+                        stopTicker()
+                        cursorY = (16f * density).coerceIn(edgePad, (h - edgePad).coerceAtLeast(edgePad))
+                        invalidate()
+                        cb.invoke()
+                        return
+                    }
+                } else if (allowScrollOnEdges && now - lastEdgeScrollMs >= EDGE_SCROLL_THROTTLE_MS) {
+                    lastEdgeScrollMs = now
+                    targetView.scrollBy(0, -scrollStep)
+                    externalJsScroll?.invoke(-scrollStep)
                 }
-            } else if (allowScrollOnEdges) {
+            } else if (allowScrollOnEdges && now - lastEdgeScrollMs >= EDGE_SCROLL_THROTTLE_MS) {
+                lastEdgeScrollMs = now
+                targetView.scrollBy(0, -scrollStep)
                 externalJsScroll?.invoke(-scrollStep)
             }
         }
@@ -349,5 +393,10 @@ class TvCursorLayout @JvmOverloads constructor(
         stopTicker()
         cancelCursorLongPress()
         super.onDetachedFromWindow()
+    }
+
+    companion object {
+        private const val TICK_INTERVAL_MS = 33L
+        private const val EDGE_SCROLL_THROTTLE_MS = 95L
     }
 }

@@ -124,6 +124,7 @@ class ConfigPersistenceCompatibilityTest {
 
         val reParsed = ConfigJsonCodec.parseConfigObject(ConfigJsonCodec.configToJsonObject(cfg))
         assertEquals(cfg, reParsed)
+        assertTrue("Legacy config without autoNativePlayer must default true", reParsed.autoNativePlayer)
     }
 
     @Test
@@ -153,6 +154,7 @@ class ConfigPersistenceCompatibilityTest {
         assertTrue(urls.contains("https://www.hdfilmizle.to"))
         assertTrue(urls.contains("https://jetfilmizle2.biz"))
         assertTrue(urls.contains("https://www.dizibox.live"))
+        assertTrue(urls.contains("https://dizimag.you"))
         assertTrue(urls.contains("https://dizigom2.biz"))
         assertTrue(urls.contains("https://www.ddizi.tel"))
 
@@ -169,7 +171,9 @@ class ConfigPersistenceCompatibilityTest {
                 url = "hdfilmcehennemi.nl/inception-izle-1080p",
                 title = "Inception (2010) 1080p izle",
                 siteName = "HDFilmCehennemi",
-                updatedAtMs = 1700000123000L
+                updatedAtMs = 1700000123000L,
+                positionMs = 1_455_000L,
+                durationMs = 8_880_000L
             ),
             com.kumandan.tv.core.WatchHistoryItem(
                 url = "https://filmmakinesi.to/film/interstellar",
@@ -183,7 +187,16 @@ class ConfigPersistenceCompatibilityTest {
         assertEquals(2, decoded.size)
         assertEquals("https://hdfilmcehennemi.nl/inception-izle-1080p", decoded[0].url)
         assertEquals("Inception (2010) 1080p izle", decoded[0].title)
+        assertEquals(1_455_000L, decoded[0].positionMs)
+        assertEquals(8_880_000L, decoded[0].durationMs)
+        assertEquals(0L, decoded[1].positionMs)
         assertEquals("FilmMakinesi", decoded[1].siteName)
+
+        // Legacy entry without positionMs/durationMs must parse with 0 defaults
+        val legacyArr = JSONArray("""[{"url":"https://www.dizibox.live/show/ep1","title":"Show","siteName":"DiziBOX","updatedAtMs":1000}]""")
+        val legacyDecoded = ConfigJsonCodec.parseWatchHistoryArray(legacyArr)
+        assertEquals(0L, legacyDecoded[0].positionMs)
+        assertEquals(0L, legacyDecoded[0].durationMs)
 
         // Should skip search engines, root homepages, and Cloudflare interstitial titles
         assertFalse(ConfigJsonCodec.shouldRecordWatchHistory("https://www.google.com/search?q=matrix", "Google"))
@@ -193,6 +206,7 @@ class ConfigPersistenceCompatibilityTest {
 
         assertEquals("HC", ConfigJsonCodec.monogramForTitle("HDFilmCehennemi"))
         assertEquals("FM", ConfigJsonCodec.monogramForTitle("FilmMakinesi"))
+        assertEquals("DM", ConfigJsonCodec.monogramForTitle("DiziMag"))
         assertEquals("HI", ConfigJsonCodec.monogramForTitle("HDFilmizle"))
         assertEquals("MR", ConfigJsonCodec.monogramForTitle("Matrix Revolutions"))
         assertEquals("IN", ConfigJsonCodec.monogramForTitle("Interstellar"))

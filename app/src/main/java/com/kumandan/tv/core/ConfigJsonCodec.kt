@@ -60,6 +60,7 @@ object ConfigJsonCodec {
             browserZoomPercent = zoom,
             cursorSpeedMode = cursorSpeed,
             browserNavMode = navMode,
+            autoNativePlayer = obj.optBoolean("autoNativePlayer", true),
             webServerEnabled = obj.optBoolean("webServerEnabled", true),
             webServerPort = obj.optInt("webServerPort", 8765).coerceIn(1024, 65535),
             webPinEnabled = obj.optBoolean("webPinEnabled", false),
@@ -82,6 +83,7 @@ object ConfigJsonCodec {
             put("browserZoomPercent", cfg.browserZoomPercent)
             put("cursorSpeedMode", cfg.cursorSpeedMode)
             put("browserNavMode", cfg.browserNavMode)
+            put("autoNativePlayer", cfg.autoNativePlayer)
             put("webServerEnabled", cfg.webServerEnabled)
             put("webServerPort", cfg.webServerPort)
             put("webPinEnabled", cfg.webPinEnabled)
@@ -208,7 +210,9 @@ object ConfigJsonCodec {
                         url = normalizeUrl(url),
                         title = obj.optString("title", url).ifBlank { url },
                         siteName = obj.optString("siteName", "").ifBlank { "Web" },
-                        updatedAtMs = obj.optLong("updatedAtMs", 0L)
+                        updatedAtMs = obj.optLong("updatedAtMs", 0L),
+                        positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L),
+                        durationMs = obj.optLong("durationMs", 0L).coerceAtLeast(0L)
                     )
                 )
             }
@@ -224,6 +228,8 @@ object ConfigJsonCodec {
                     put("title", item.title)
                     put("siteName", item.siteName)
                     put("updatedAtMs", item.updatedAtMs)
+                    if (item.positionMs > 0L) put("positionMs", item.positionMs)
+                    if (item.durationMs > 0L) put("durationMs", item.durationMs)
                 }
             )
         }
@@ -278,6 +284,7 @@ object ConfigJsonCodec {
             lower.contains("hdfilmizle") -> "HI"
             lower.contains("jetfilm") -> "JF"
             lower.contains("dizibox") -> "DB"
+            lower.contains("dizimag") -> "DM"
             lower.contains("dizipal") -> "DP"
             lower.contains("dizigom") -> "DG"
             lower.contains("ddizi") -> "DD"

@@ -237,7 +237,14 @@ object AdBlockEngine {
         "plex.tv",
         "jwpcdn.com",
         "akamaized.net",
-        "cloudfront.net"
+        "cloudfront.net",
+        "fastplay.mom",
+        "molystream.org",
+        "vidmoly.to",
+        "vidmoly.me",
+        "ok.ru",
+        "japierdolevid.com",
+        "epikplayer.xyz"
     )
 
     private val SEARCH_ENGINE_ROOTS: Set<String> = hashSetOf(
@@ -338,7 +345,12 @@ object AdBlockEngine {
         val host = extractHost(lower)
 
         // Never delay or break actual video/subtitle/demuxed audio segments
-        if (isMediaStreamUrl(lower) || lower.contains("/hls/") || lower.contains(".m4s?") || lower.contains(".ts?")) {
+        if (isMediaStreamUrl(lower) ||
+            lower.contains("/hls/") ||
+            lower.contains(".m4s?") ||
+            lower.contains(".ts?") ||
+            lower.contains("/embed/sheila/")
+        ) {
             return isAdDomain(host)
         }
 

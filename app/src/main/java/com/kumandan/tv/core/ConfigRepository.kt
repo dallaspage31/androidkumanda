@@ -42,6 +42,9 @@ class ConfigRepository(context: Context) {
         val cleanTitle = title.trim().ifBlank { siteName.ifBlank { normUrl } }
         val cleanSite = siteName.trim().ifBlank { "Web" }
         synchronized(lock) {
+            val prev = _watchHistory.value.firstOrNull {
+                it.url.trimEnd('/').lowercase() == normKey
+            }
             val current = _watchHistory.value.filterNot {
                 it.url.trimEnd('/').lowercase() == normKey
             }
@@ -50,12 +53,60 @@ class ConfigRepository(context: Context) {
                     url = normUrl,
                     title = cleanTitle,
                     siteName = cleanSite,
-                    updatedAtMs = System.currentTimeMillis()
+                    updatedAtMs = System.currentTimeMillis(),
+                    positionMs = prev?.positionMs ?: 0L,
+                    durationMs = prev?.durationMs ?: 0L
                 )
-            ) + current).take(10)
+            ) + current).take(12)
             saveWatchHistoryLocked(updated)
             _watchHistory.value = updated
         }
+    }
+
+    fun updateWatchProgress(
+        pageUrl: String,
+        title: String,
+        siteName: String,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        if (pageUrl.isBlank()) return
+        val normUrl = normalizeUrl(pageUrl)
+        val normKey = normUrl.trimEnd('/').lowercase()
+        val safePos = if (durationMs > 60_000L && positionMs >= durationMs - 30_000L) 0L else positionMs.coerceAtLeast(0L)
+        val safeDur = durationMs.coerceAtLeast(0L)
+        synchronized(lock) {
+            val prev = _watchHistory.value.firstOrNull {
+                it.url.trimEnd('/').lowercase() == normKey
+            }
+            val rest = _watchHistory.value.filterNot {
+                it.url.trimEnd('/').lowercase() == normKey
+            }
+            val updated = (listOf(
+                WatchHistoryItem(
+                    url = normUrl,
+                    title = title.trim().ifBlank { prev?.title ?: normUrl },
+                    siteName = siteName.trim().ifBlank { prev?.siteName ?: "Web" },
+                    updatedAtMs = System.currentTimeMillis(),
+                    positionMs = safePos,
+                    durationMs = safeDur
+                )
+            ) + rest).take(12)
+            saveWatchHistoryLocked(updated)
+            _watchHistory.value = updated
+        }
+    }
+
+    fun getSavedPositionMs(pageUrl: String): Long {
+        if (pageUrl.isBlank()) return 0L
+        val normKey = normalizeUrl(pageUrl).trimEnd('/').lowercase()
+        val item = _watchHistory.value.firstOrNull {
+            it.url.trimEnd('/').lowercase() == normKey
+        } ?: return 0L
+        if (item.durationMs > 60_000L && item.positionMs >= item.durationMs - 30_000L) {
+            return 0L
+        }
+        return if (item.positionMs >= 15_000L) item.positionMs else 0L
     }
 
     fun removeWatchHistory(url: String) {
