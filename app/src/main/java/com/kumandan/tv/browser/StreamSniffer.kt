@@ -333,4 +333,88 @@ object StreamSniffer {
         }
         return out.toTypedArray()
     }
+
+    /**
+     * Strips sensitive values (cookies, auth/X-Sp tokens, query params) so stream diagnostics
+     * can be safely inspected in the LAN web console (/api/logs).
+     */
+    fun extractSafeUrlForLog(url: String?): String {
+        if (url.isNullOrBlank()) return "(yok)"
+        val noQuery = url.trim().substringBefore('?').substringBefore('#')
+        val host = AdBlockEngine.extractHost(noQuery) ?: "unknown"
+        val afterHost = noQuery.substringAfter(host, "")
+        val shortPath = if (afterHost.length > 36) afterHost.take(36) + "…" else afterHost
+        return "$host$shortPath"
+    }
+
+    fun redactHeadersForLog(headers: Map<String, String>): String {
+        if (headers.isEmpty()) return "none"
+        return headers.entries.joinToString(", ") { (k, v) ->
+            val kl = k.lowercase(Locale.US)
+            when {
+                kl == "referer" || kl == "origin" -> "$k=${AdBlockEngine.extractHost(v) ?: "set"}"
+                kl == "user-agent" -> "$k=set"
+                kl == "cookie" || kl == "authorization" || kl == "x-sp" || kl.contains("token") -> "$k=[gizli]"
+                else -> k
+            }
+        }
+    }
+
+    fun serializeStreamsJson(streams: List<CapturedStream>): String {
+        val arr = org.json.JSONArray()
+        for (s in streams) {
+            val hObj = org.json.JSONObject()
+            for ((k, v) in s.headers) hObj.put(k, v)
+            arr.put(
+                org.json.JSONObject().apply {
+                    put("url", s.url)
+                    put("kind", s.kind.name)
+                    put("score", s.score)
+                    put("hostLabel", s.hostLabel)
+                    put("headers", hObj)
+                }
+            )
+        }
+        return arr.toString()
+    }
+
+    fun parseStreamsJson(raw: String?): List<CapturedStream> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = org.json.JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val u = o.optString("url").trim()
+                    if (u.isEmpty()) continue
+                    val kind = try {
+                        StreamKind.valueOf(o.optString("kind", StreamKind.HLS.name))
+                    } catch (_: Throwable) {
+                        StreamKind.HLS
+                    }
+                    val hObj = o.optJSONObject("headers")
+                    val headers = LinkedHashMap<String, String>()
+                    if (hObj != null) {
+                        val it = hObj.keys()
+                        while (it.hasNext()) {
+                            val k = it.next()
+                            val v = hObj.optString(k)
+                            if (k.isNotBlank() && v.isNotBlank()) headers[k] = v
+                        }
+                    }
+                    add(
+                        CapturedStream(
+                            url = u,
+                            kind = kind,
+                            headers = headers,
+                            score = o.optInt("score", 50),
+                            hostLabel = o.optString("hostLabel", "Stream").ifBlank { "Stream" }
+                        )
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
 }

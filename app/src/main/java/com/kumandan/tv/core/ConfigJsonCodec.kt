@@ -61,6 +61,7 @@ object ConfigJsonCodec {
             cursorSpeedMode = cursorSpeed,
             browserNavMode = navMode,
             autoNativePlayer = obj.optBoolean("autoNativePlayer", true),
+            playerBufferMb = BufferAdvisor.normalizeMb(obj.optInt("playerBufferMb", BufferAdvisor.DEFAULT_BUFFER_MB)),
             webServerEnabled = obj.optBoolean("webServerEnabled", true),
             webServerPort = obj.optInt("webServerPort", 8765).coerceIn(1024, 65535),
             webPinEnabled = obj.optBoolean("webPinEnabled", false),
@@ -84,6 +85,7 @@ object ConfigJsonCodec {
             put("cursorSpeedMode", cfg.cursorSpeedMode)
             put("browserNavMode", cfg.browserNavMode)
             put("autoNativePlayer", cfg.autoNativePlayer)
+            put("playerBufferMb", BufferAdvisor.normalizeMb(cfg.playerBufferMb))
             put("webServerEnabled", cfg.webServerEnabled)
             put("webServerPort", cfg.webServerPort)
             put("webPinEnabled", cfg.webPinEnabled)

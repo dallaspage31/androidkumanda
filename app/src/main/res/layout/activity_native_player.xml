@@ -126,32 +126,67 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="20dp"
+            android:gravity="center"
             android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnErrorRefreshToken"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginEnd="8dp"
+                android:background="@drawable/tv_btn_success_selector"
+                android:text="🔄 Kaynağı Yenile" />
+
+            <Button
+                android:id="@+id/btnErrorSwitchSource"
+                style="@style/KumandanButton"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:layout_marginEnd="8dp"
+                android:text="Başka Kaynak"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/btnErrorRetry"
                 style="@style/KumandanButton"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
-                android:layout_marginEnd="10dp"
-                android:text="↻ Tekrar Dene" />
+                android:layout_marginEnd="8dp"
+                android:text="↻ Tekrar" />
 
             <Button
                 android:id="@+id/btnErrorExternal"
                 style="@style/KumandanButton"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
-                android:layout_marginEnd="10dp"
-                android:text="↔ Dış Oynatıcı" />
+                android:layout_marginEnd="8dp"
+                android:text="↔ Dış" />
 
             <Button
                 android:id="@+id/btnErrorBackToBrowser"
                 style="@style/KumandanButton"
                 android:layout_width="wrap_content"
                 android:layout_height="44dp"
-                android:text="← Tarayıcıya Dön" />
+                android:text="← Dön" />
         </LinearLayout>
     </LinearLayout>
+
+    <!-- Non-blocking Next Episode Prompt -->
+    <Button
+        android:id="@+id/btnNextEpisodePrompt"
+        style="@style/KumandanButton"
+        android:layout_width="wrap_content"
+        android:layout_height="46dp"
+        android:layout_gravity="bottom|end"
+        android:layout_marginEnd="48dp"
+        android:layout_marginBottom="46dp"
+        android:background="@drawable/tv_btn_success_selector"
+        android:paddingStart="18dp"
+        android:paddingEnd="18dp"
+        android:text="⏭ Sonraki Bölüm"
+        android:textSize="14sp"
+        android:visibility="gone" />
 
     <!-- Full TV OSD Controls -->
     <FrameLayout
@@ -208,13 +243,13 @@
                 android:paddingTop="6dp"
                 android:paddingEnd="14dp"
                 android:paddingBottom="6dp"
-                android:text="HW · 0 MB JS"
+                android:text="HW · Oto · Tampon: 0s"
                 android:textColor="#86EFAC"
                 android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- Bottom Controls Bar -->
+        <!-- Bottom Controls Bar (2 clean rows to guarantee zero clipping at 1080p xhdpi TV DPI) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -222,9 +257,9 @@
             android:background="#E0070B14"
             android:orientation="vertical"
             android:paddingStart="48dp"
-            android:paddingTop="18dp"
+            android:paddingTop="16dp"
             android:paddingEnd="48dp"
-            android:paddingBottom="28dp">
+            android:paddingBottom="24dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -264,10 +299,11 @@
                     android:textSize="15sp" />
             </LinearLayout>
 
+            <!-- Row 1: Playback & Episode -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="14dp"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
@@ -275,78 +311,147 @@
                     android:id="@+id/btnPlayerPlayPause"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
-                    android:text="⏸ Duraklat" />
+                    android:minHeight="40dp"
+                    android:text="⏸ Duraklat"
+                    android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnPlayerRwd"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
-                    android:text="⏪ -30s" />
+                    android:minHeight="40dp"
+                    android:text="⏪ -30s"
+                    android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnPlayerFwd"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
-                    android:text="⏩ +30s" />
+                    android:minHeight="40dp"
+                    android:text="⏩ +30s"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnPlayerIntroSkip"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="8dp"
+                    android:minHeight="40dp"
+                    android:text="+85s İntro"
+                    android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnPlayerRestart"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
-                    android:text="↺ Baştan" />
+                    android:minHeight="40dp"
+                    android:text="↺ Baştan"
+                    android:textSize="13sp" />
+
+                <Button
+                    android:id="@+id/btnPlayerNextEp"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:background="@drawable/tv_btn_success_selector"
+                    android:minHeight="40dp"
+                    android:text="⏭ Sonraki"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <!-- Row 2: Stream, Buffer & Exit -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnPlayerSources"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="8dp"
+                    android:minHeight="40dp"
+                    android:text="Kaynaklar"
+                    android:textSize="13sp"
+                    android:visibility="gone" />
+
+                <Button
+                    android:id="@+id/btnPlayerBuffer"
+                    style="@style/KumandanButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="40dp"
+                    android:layout_marginEnd="8dp"
+                    android:minHeight="40dp"
+                    android:text="Tampon: 24M"
+                    android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnPlayerQuality"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
-                    android:text="🎞 Kalite" />
+                    android:minHeight="40dp"
+                    android:text="Kalite"
+                    android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnPlayerAudio"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
-                    android:text="🔊 Ses" />
+                    android:minHeight="40dp"
+                    android:text="Ses"
+                    android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnPlayerSubtitle"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
-                    android:text="CC Altyazı" />
+                    android:minHeight="40dp"
+                    android:text="CC"
+                    android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnPlayerExternal"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+                    android:layout_height="40dp"
                     android:layout_marginEnd="8dp"
-                    android:text="↔ Dış" />
+                    android:minHeight="40dp"
+                    android:text="↔ Dış"
+                    android:textSize="13sp" />
 
                 <Button
                     android:id="@+id/btnPlayerBack"
                     style="@style/KumandanButton"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:text="← Geri" />
+                    android:layout_height="40dp"
+                    android:minHeight="40dp"
+                    android:text="← Geri"
+                    android:textSize="13sp" />
             </LinearLayout>
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:text="OK: Oynat/Duraklat · ◀/▶: ±10 sn (basılı tut: hızlı sar) · ▲/▼: Menüyü aç/kapat · Geri: Bölüme dön"
                 android:textColor="#64748B"
                 android:textSize="12sp" />

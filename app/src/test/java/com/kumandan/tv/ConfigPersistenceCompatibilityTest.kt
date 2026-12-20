@@ -125,6 +125,7 @@ class ConfigPersistenceCompatibilityTest {
         val reParsed = ConfigJsonCodec.parseConfigObject(ConfigJsonCodec.configToJsonObject(cfg))
         assertEquals(cfg, reParsed)
         assertTrue("Legacy config without autoNativePlayer must default true", reParsed.autoNativePlayer)
+        assertEquals(24, reParsed.playerBufferMb)
     }
 
     @Test

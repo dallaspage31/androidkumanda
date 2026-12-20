@@ -113,6 +113,71 @@ object BrowserSmartNav {
         return trimmed
     }
 
+    data class EpisodeLinksResult(
+        val nextUrl: String? = null,
+        val prevUrl: String? = null
+    )
+
+    fun parseEpisodeLinksResult(rawJson: String?): EpisodeLinksResult {
+        val clean = unwrapJsString(rawJson) ?: return EpisodeLinksResult()
+        return try {
+            val obj = JSONObject(clean)
+            val next = obj.optString("nextUrl", "").trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            val prev = obj.optString("prevUrl", "").trim().takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            EpisodeLinksResult(nextUrl = next, prevUrl = prev)
+        } catch (_: Throwable) {
+            EpisodeLinksResult()
+        }
+    }
+
+    fun buildFindEpisodeLinksJs(): String {
+        return """
+            (function() {
+                try {
+                    var curHref = (window.location.href || '').split('#')[0];
+                    var curHost = (window.location.hostname || '').toLowerCase();
+                    var nextUrl = '';
+                    var prevUrl = '';
+                    function usable(a) {
+                        if (!a || !a.href) return '';
+                        var h = (a.href || '').split('#')[0];
+                        if (!h || h === curHref) return '';
+                        if (h.indexOf('http://') !== 0 && h.indexOf('https://') !== 0) return '';
+                        try {
+                            if (a.hostname && curHost && a.hostname.toLowerCase() !== curHost) return '';
+                        } catch (e) {}
+                        return h;
+                    }
+                    var rn = document.querySelector('a[rel="next"], .next-episode a, .sonraki-bolum a, a.next-post');
+                    if (rn) nextUrl = usable(rn);
+                    var rp = document.querySelector('a[rel="prev"], .prev-episode a, .onceki-bolum a, a.prev-post');
+                    if (rp) prevUrl = usable(rp);
+                    if (!nextUrl || !prevUrl) {
+                        var links = document.querySelectorAll('a[href]');
+                        var limit = Math.min(links.length, 320);
+                        for (var i = 0; i < limit; i++) {
+                            var a = links[i];
+                            var txt = (a.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                            if (!txt || txt.length > 36) continue;
+                            var u = usable(a);
+                            if (!u) continue;
+                            if (!nextUrl && (txt.indexOf('sonraki bölüm') >= 0 || txt.indexOf('sonraki bolum') >= 0 || txt === 'sonraki' || txt === 'next episode')) {
+                                nextUrl = u;
+                            }
+                            if (!prevUrl && (txt.indexOf('önceki bölüm') >= 0 || txt.indexOf('onceki bolum') >= 0 || txt === 'önceki' || txt === 'onceki' || txt === 'previous episode')) {
+                                prevUrl = u;
+                            }
+                            if (nextUrl && prevUrl) break;
+                        }
+                    }
+                    return JSON.stringify({ nextUrl: nextUrl, prevUrl: prevUrl });
+                } catch (e) {
+                    return JSON.stringify({ nextUrl: '', prevUrl: '' });
+                }
+            })();
+        """.trimIndent()
+    }
+
     fun buildApplySelectOptionJs(index: Int): String {
         return """
             (function() {

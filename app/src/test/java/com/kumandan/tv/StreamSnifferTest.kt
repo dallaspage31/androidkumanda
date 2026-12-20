@@ -99,4 +99,46 @@ class StreamSnifferTest {
         assertEquals("Referer", flat[0])
         assertEquals("https://a.com", flat[1])
     }
+
+    @Test
+    fun redactsSensitiveHeadersAndRoundTripsStreamsList() {
+        val safeUrl = StreamSniffer.extractSafeUrlForLog("https://fastplay.mom/hls/abc123/master.m3u8?token=SECRET123")
+        assertFalse(safeUrl.contains("SECRET123"))
+        assertTrue(safeUrl.startsWith("fastplay.mom/hls/abc123"))
+
+        val redacted = StreamSniffer.redactHeadersForLog(
+            mapOf(
+                "Referer" to "https://fastplay.mom/video/secret-id",
+                "Origin" to "https://fastplay.mom",
+                "X-Sp" to "1734520000.k9a2z.31892381",
+                "Cookie" to "cf_clearance=TOP_SECRET",
+                "User-Agent" to "Mozilla/5.0 Chrome/124"
+            )
+        )
+        assertFalse(redacted.contains("TOP_SECRET"))
+        assertFalse(redacted.contains("31892381"))
+        assertFalse(redacted.contains("secret-id"))
+        assertTrue(redacted.contains("X-Sp=[gizli]"))
+        assertTrue(redacted.contains("Cookie=[gizli]"))
+        assertTrue(redacted.contains("Referer=fastplay.mom"))
+
+        val list = listOf(
+            StreamSniffer.evaluateRequest(
+                "https://fastplay.mom/hls/a/master.m3u8",
+                mapOf("X-Sp" to "tok1", "Referer" to "https://fastplay.mom/v/a"),
+                "https://www.hdfilmcehennemi.nl/film-a",
+                "Mozilla/5.0"
+            )!!,
+            StreamSniffer.evaluateRequest(
+                "https://molystream.org/embed/sheila/9876",
+                mapOf("Referer" to "https://molystream.org/embed/9876"),
+                "https://www.dizibox.live/show/ep1",
+                "Mozilla/5.0"
+            )!!
+        )
+        val roundTripped = StreamSniffer.parseStreamsJson(StreamSniffer.serializeStreamsJson(list))
+        assertEquals(2, roundTripped.size)
+        assertEquals("tok1", roundTripped[0].headers["X-Sp"])
+        assertEquals("https://molystream.org/embed/sheila/9876", roundTripped[1].url)
+    }
 }

@@ -128,5 +128,12 @@ class KeyboardLayoutModelTest {
         assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("div#tv-spoox2 iframe"))
         assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("__kumandanFocusAndActivatePlayer"))
         assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("preparePlayerIframes"))
+
+        val epLinks = BrowserSmartNav.parseEpisodeLinksResult(
+            "\"{\\\"nextUrl\\\":\\\"https://www.dizibox.live/show-7-bolum/\\\",\\\"prevUrl\\\":\\\"javascript:void(0)\\\"}\""
+        )
+        assertEquals("https://www.dizibox.live/show-7-bolum/", epLinks.nextUrl)
+        assertEquals(null, epLinks.prevUrl)
+        assertTrue(BrowserSmartNav.buildFindEpisodeLinksJs().contains("sonraki bölüm"))
     }
 }

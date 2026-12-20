@@ -161,6 +161,7 @@ class BrowserActivity : AppCompatActivity() {
     private var latestStream: StreamSniffer.CapturedStream? = null
     private var autoOpenedForStreamUrl: String? = null
     private var streamDismissedForPageUrl: String? = null
+    private var forceAutoOpenAfterRefresh: Boolean = false
     private var isNativePlayerLaunching: Boolean = false
 
     private var customVideoView: View? = null
@@ -220,6 +221,32 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
+    private val playerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        isNativePlayerLaunching = false
+        when (result.resultCode) {
+            NativePlayerActivity.RESULT_REFRESH_STREAM -> {
+                val targetPage = result.data?.getStringExtra(NativePlayerActivity.EXTRA_PAGE_URL)
+                    ?.takeIf { it.isNotBlank() } ?: lastMainPageUrl
+                if (!targetPage.isNullOrBlank()) {
+                    clearCapturedStreamsForNewPage()
+                    forceAutoOpenAfterRefresh = true
+                    showModeHud("🔄 Yayın jetonu yenileniyor, kaldığın saniyeden açılacak...")
+                    webView.loadUrl(targetPage)
+                }
+            }
+            NativePlayerActivity.RESULT_OPEN_URL -> {
+                val nextUrl = result.data?.getStringExtra(NativePlayerActivity.EXTRA_TARGET_URL)?.trim()
+                if (!nextUrl.isNullOrEmpty()) {
+                    forceAutoOpenAfterRefresh = cachedAutoNativePlayer
+                    showModeHud("⏭ Sonraki bölüm açılıyor...")
+                    loadInput(nextUrl)
+                }
+            }
+        }
+    }
+
     private val refreshGuardRunnable = Runnable {
         guardRefreshScheduled = false
         refreshGuardButtons()
@@ -236,15 +263,17 @@ class BrowserActivity : AppCompatActivity() {
     private val autoOpenNativeRunnable = Runnable {
         val stream = latestStream ?: return@Runnable
         val curPage = lastMainPageUrl.orEmpty()
-        if (!cachedAutoNativePlayer ||
+        val shouldAuto = cachedAutoNativePlayer || forceAutoOpenAfterRefresh
+        if (!shouldAuto ||
             isFinishing ||
             isDestroyed ||
             browserSpeedDialPanel.visibility == View.VISIBLE ||
-            streamDismissedForPageUrl == curPage ||
+            (!forceAutoOpenAfterRefresh && streamDismissedForPageUrl == curPage) ||
             autoOpenedForStreamUrl == stream.url
         ) {
             return@Runnable
         }
+        forceAutoOpenAfterRefresh = false
         launchNativePlayer(stream)
     }
     private val smartCenterLongPressRunnable = Runnable {
@@ -1180,22 +1209,28 @@ class BrowserActivity : AppCompatActivity() {
         }
         if (!shouldNotify) return
 
+        ServiceBridge.logger.log(
+            "STREAM",
+            "Yakalandı [${updatedBest.kind.name}] score=${updatedBest.score} host=${StreamSniffer.extractSafeUrlForLog(updatedBest.url)} hdrs=[${StreamSniffer.redactHeadersForLog(updatedBest.headers)}]"
+        )
+
         runOnUiThread {
             if (isFinishing || isDestroyed || isNativePlayerLaunching) return@runOnUiThread
             btnPlayNative.visibility = View.VISIBLE
             btnPlayNative.text = "▶ Oynat"
             val curPage = lastMainPageUrl.orEmpty()
-            if (streamDismissedForPageUrl == curPage) return@runOnUiThread
-            val autoText = if (cachedAutoNativePlayer) {
+            val shouldAuto = cachedAutoNativePlayer || forceAutoOpenAfterRefresh
+            if (!forceAutoOpenAfterRefresh && streamDismissedForPageUrl == curPage) return@runOnUiThread
+            val autoText = if (shouldAuto) {
                 "Donanım oynatıcıda açılıyor... (${updatedBest.kind.name})"
             } else {
                 "Donmasız donanım oynatıcıda açmak için tıklayın (${updatedBest.kind.name})"
             }
             streamDetectedText.text = "🎬 ${updatedBest.hostLabel} yayını yakalandı · $autoText"
             streamDetectedBar.visibility = View.VISIBLE
-            if (cachedAutoNativePlayer && autoOpenedForStreamUrl != updatedBest.url) {
+            if (shouldAuto && autoOpenedForStreamUrl != updatedBest.url) {
                 uiHandler.removeCallbacks(autoOpenNativeRunnable)
-                uiHandler.postDelayed(autoOpenNativeRunnable, 1100L)
+                uiHandler.postDelayed(autoOpenNativeRunnable, if (forceAutoOpenAfterRefresh) 450L else 1100L)
             }
         }
     }
@@ -1210,6 +1245,7 @@ class BrowserActivity : AppCompatActivity() {
         if (isNativePlayerLaunching || isFinishing || isDestroyed) return
         isNativePlayerLaunching = true
         autoOpenedForStreamUrl = stream.url
+        forceAutoOpenAfterRefresh = false
         uiHandler.removeCallbacks(autoOpenNativeRunnable)
         streamDetectedBar.visibility = View.GONE
 
@@ -1227,17 +1263,42 @@ class BrowserActivity : AppCompatActivity() {
             ?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }
             ?: stream.hostLabel
         val siteName = resolveCurrentSiteName(curPage)
-        val subs = synchronized(capturedStreamsLock) { capturedSubtitles.values.toList() }
+        val (allStreams, subs) = synchronized(capturedStreamsLock) {
+            capturedStreams.values.sortedByDescending { it.score } to capturedSubtitles.values.toList()
+        }
 
-        val intent = NativePlayerActivity.createIntent(
-            context = this,
-            stream = stream,
-            subtitles = subs,
-            pageUrl = curPage,
-            title = pageTitle,
-            siteName = siteName
-        )
-        startActivity(intent)
+        try {
+            webView.evaluateJavascript(BrowserSmartNav.buildFindEpisodeLinksJs()) { rawLinks ->
+                if (isFinishing || isDestroyed) {
+                    isNativePlayerLaunching = false
+                    return@evaluateJavascript
+                }
+                val epLinks = BrowserSmartNav.parseEpisodeLinksResult(rawLinks)
+                val intent = NativePlayerActivity.createIntent(
+                    context = this,
+                    stream = stream,
+                    allStreams = allStreams.ifEmpty { listOf(stream) },
+                    subtitles = subs,
+                    pageUrl = curPage,
+                    nextEpisodeUrl = epLinks.nextUrl,
+                    title = pageTitle,
+                    siteName = siteName
+                )
+                playerLauncher.launch(intent)
+            }
+        } catch (_: Throwable) {
+            val intent = NativePlayerActivity.createIntent(
+                context = this,
+                stream = stream,
+                allStreams = allStreams.ifEmpty { listOf(stream) },
+                subtitles = subs,
+                pageUrl = curPage,
+                nextEpisodeUrl = null,
+                title = pageTitle,
+                siteName = siteName
+            )
+            playerLauncher.launch(intent)
+        }
     }
 
     private fun showCapturedStreamsDialog() {
@@ -1396,6 +1457,7 @@ class BrowserActivity : AppCompatActivity() {
         val items = arrayOf(
             "🎬 Yerel Donanım Oynatıcı (${if (streamCount > 0) "$streamCount akış yakalandı" else "Henüz yok"})",
             "⚡ Otomatik Donanım Oynatıcı: ${if (cfg.autoNativePlayer) "AÇIK (Önerilen)" else "KAPALI"}",
+            "📦 Tampon Testi & Profil (Şu an: ${cfg.playerBufferMb} MB)",
             "🎮 Gezinme Modunu Değiştir ($navName)",
             "🔒 Yönlendirme Koruması: ${if (cfg.strictRedirectGuard) "AÇIK" else "KAPALI"}",
             "🖥️ Tarayıcı Kimliği: ${if (cfg.desktopUserAgent) "Masaüstü (PC)" else "Mobil TV"}",
@@ -1423,8 +1485,9 @@ class BrowserActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    2 -> toggleNavMode(preservePosition = true)
-                    3 -> {
+                    2 -> BufferDialogHelper.showTestAndPickerDialog(this)
+                    3 -> toggleNavMode(preservePosition = true)
+                    4 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
                             it.copy(strictRedirectGuard = !it.strictRedirectGuard)
                         }
@@ -1434,18 +1497,18 @@ class BrowserActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    4 -> {
+                    5 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
                             it.copy(desktopUserAgent = !it.desktopUserAgent)
                         }
                         applyUserAgent(updated.desktopUserAgent)
                         if (browserSpeedDialPanel.visibility != View.VISIBLE) webView.reload()
                     }
-                    5 -> toggleCinemaMode()
-                    6 -> launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
-                    7 -> showWebInputDialog("", "", "text")
-                    8 -> KeyboardSetupHelper.activateOrOpenSettings(this)
-                    9 -> {
+                    6 -> toggleCinemaMode()
+                    7 -> launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
+                    8 -> showWebInputDialog("", "", "text")
+                    9 -> KeyboardSetupHelper.activateOrOpenSettings(this)
+                    10 -> {
                         val nextZoom = when (cfg.browserZoomPercent) {
                             100 -> 115
                             115 -> 130
@@ -1455,7 +1518,7 @@ class BrowserActivity : AppCompatActivity() {
                         ServiceBridge.configRepository.updateConfig { it.copy(browserZoomPercent = nextZoom) }
                         Toast.makeText(this, "Sayfa boyutu: %$nextZoom", Toast.LENGTH_SHORT).show()
                     }
-                    10 -> {
+                    11 -> {
                         val nextSpeed = (cfg.cursorSpeedMode + 1) % 3
                         val name = when (nextSpeed) {
                             0 -> "Hassas"
@@ -1465,14 +1528,14 @@ class BrowserActivity : AppCompatActivity() {
                         ServiceBridge.configRepository.updateConfig { it.copy(cursorSpeedMode = nextSpeed) }
                         Toast.makeText(this, "İmleç hızı: $name", Toast.LENGTH_SHORT).show()
                     }
-                    11 -> {
+                    12 -> {
                         webView.clearCache(true)
                         webView.clearHistory()
                         CookieManager.getInstance().removeAllCookies(null)
                         CookieManager.getInstance().flush()
                         Toast.makeText(this, "✅ Tarayıcı önbelleği ve çerezler temizlendi.", Toast.LENGTH_SHORT).show()
                     }
-                    12 -> {
+                    13 -> {
                         val added = ServiceBridge.configRepository.restoreDefaultBookmarks()
                         Toast.makeText(
                             this,

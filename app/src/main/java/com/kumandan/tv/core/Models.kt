@@ -84,6 +84,7 @@ data class AppConfig(
     val cursorSpeedMode: Int = 1, // 0 = Hassas, 1 = Dengeli, 2 = Hızlı
     val browserNavMode: Int = NAV_MODE_SMART_FOCUS, // 0 = Akıllı TV Odak, 1 = İmleç Modu
     val autoNativePlayer: Boolean = true,
+    val playerBufferMb: Int = BufferAdvisor.DEFAULT_BUFFER_MB,
     val webServerEnabled: Boolean = true,
     val webServerPort: Int = 8765,
     val webPinEnabled: Boolean = false,

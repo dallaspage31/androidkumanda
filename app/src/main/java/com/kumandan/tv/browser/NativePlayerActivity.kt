@@ -33,17 +33,18 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
-import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.kumandan.tv.R
+import com.kumandan.tv.core.BufferAdvisor
 import com.kumandan.tv.service.ServiceBridge
 import org.json.JSONArray
 import org.json.JSONObject
@@ -51,8 +52,8 @@ import kotlin.math.roundToInt
 
 /**
  * Hardware-accelerated native TV video player built on Media3 ExoPlayer 1.4.1.
- * Bypasses Android 9 WebView / Chromium MSE SourceBuffer limits on Sony KD-55XF9005
- * (MediaTek MT5891, 2 GB RAM) while forwarding exact Referer/Origin/UA/Cookie/X-Sp headers.
+ * Features selectable RAM buffer profiles, multi-stream source failover & switching,
+ * rotating-token refresh handback, next episode handoff, +85s intro skip, and safe diagnostics.
  */
 @OptIn(UnstableApi::class)
 class NativePlayerActivity : AppCompatActivity() {
@@ -65,6 +66,8 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var hudBadge: TextView
     private lateinit var errorOverlay: LinearLayout
     private lateinit var errorDetail: TextView
+    private lateinit var btnErrorSwitchSource: Button
+    private lateinit var btnNextEpisodePrompt: Button
     private lateinit var osdContainer: FrameLayout
     private lateinit var titleText: TextView
     private lateinit var metaText: TextView
@@ -75,7 +78,11 @@ class NativePlayerActivity : AppCompatActivity() {
     private lateinit var btnPlayPause: Button
     private lateinit var btnRwd: Button
     private lateinit var btnFwd: Button
+    private lateinit var btnIntroSkip: Button
     private lateinit var btnRestart: Button
+    private lateinit var btnNextEp: Button
+    private lateinit var btnSources: Button
+    private lateinit var btnBuffer: Button
     private lateinit var btnQuality: Button
     private lateinit var btnAudio: Button
     private lateinit var btnSubtitle: Button
@@ -85,17 +92,22 @@ class NativePlayerActivity : AppCompatActivity() {
     private var player: ExoPlayer? = null
     private var trackSelector: DefaultTrackSelector? = null
 
+    private var streamList: List<StreamSniffer.CapturedStream> = emptyList()
+    private var currentStreamIndex: Int = 0
     private var streamUrl: String = ""
     private var streamKind: StreamSniffer.StreamKind = StreamSniffer.StreamKind.HLS
     private var pageUrl: String = ""
+    private var nextEpisodeUrl: String = ""
     private var videoTitle: String = ""
     private var siteName: String = ""
     private var headersMap: Map<String, String> = emptyMap()
     private var subtitles: List<StreamSniffer.CapturedSubtitle> = emptyList()
+    private var activeBufferProfile: BufferAdvisor.BufferProfile = BufferAdvisor.PROFILES.first()
 
     private var lastKnownPositionMs: Long = 0L
     private var lastKnownDurationMs: Long = 0L
     private var retryCount: Int = 0
+    private var autoFailoverCount: Int = 0
     private var hasShownResumeToast: Boolean = false
     private var osdVisible: Boolean = false
     private var pendingSeekTargetMs: Long = -1L
@@ -158,6 +170,7 @@ class NativePlayerActivity : AppCompatActivity() {
                     updateProgressUi()
                 }
                 updateStatsBadge(p)
+                updateNextEpisodePromptVisibility()
                 val now = SystemClock.elapsedRealtime()
                 if (p.isPlaying && now - lastSaveElapsedMs >= 5000L) {
                     lastSaveElapsedMs = now
@@ -176,6 +189,9 @@ class NativePlayerActivity : AppCompatActivity() {
         enterImmersiveMode()
 
         audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        activeBufferProfile = BufferAdvisor.profileFor(
+            ServiceBridge.configRepository.currentConfig().playerBufferMb
+        )
         parseIntentExtras()
         bindViews()
         setupButtons()
@@ -227,6 +243,7 @@ class NativePlayerActivity : AppCompatActivity() {
             StreamSniffer.StreamKind.HLS
         }
         pageUrl = intent.getStringExtra(EXTRA_PAGE_URL).orEmpty().trim()
+        nextEpisodeUrl = intent.getStringExtra(EXTRA_NEXT_EP_URL).orEmpty().trim()
         videoTitle = intent.getStringExtra(EXTRA_TITLE).orEmpty().trim().ifBlank { "Video" }
         siteName = intent.getStringExtra(EXTRA_SITE_NAME).orEmpty().trim().ifBlank { "Web" }
 
@@ -247,6 +264,23 @@ class NativePlayerActivity : AppCompatActivity() {
             }
         } else {
             emptyMap()
+        }
+
+        val parsedStreams = StreamSniffer.parseStreamsJson(intent.getStringExtra(EXTRA_STREAMS_JSON))
+        if (parsedStreams.isNotEmpty()) {
+            streamList = parsedStreams
+            currentStreamIndex = parsedStreams.indexOfFirst { it.url == streamUrl }.takeIf { it >= 0 } ?: 0
+            applyActiveStream(streamList[currentStreamIndex])
+        } else if (streamUrl.isNotBlank()) {
+            val single = StreamSniffer.CapturedStream(
+                url = streamUrl,
+                kind = streamKind,
+                headers = headersMap,
+                score = 60,
+                hostLabel = siteName
+            )
+            streamList = listOf(single)
+            currentStreamIndex = 0
         }
 
         val subsJson = intent.getStringExtra(EXTRA_SUBTITLES_JSON).orEmpty()
@@ -277,6 +311,15 @@ class NativePlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun applyActiveStream(stream: StreamSniffer.CapturedStream) {
+        streamUrl = stream.url
+        streamKind = stream.kind
+        headersMap = stream.headers
+        if (::metaText.isInitialized) {
+            metaText.text = "$siteName · ${stream.hostLabel} (${streamKind.name}) · ${activeBufferProfile.sizeMb} MB"
+        }
+    }
+
     private fun bindViews() {
         surfaceContainer = findViewById(R.id.playerSurfaceContainer)
         surfaceView = findViewById(R.id.playerSurfaceView)
@@ -286,6 +329,8 @@ class NativePlayerActivity : AppCompatActivity() {
         hudBadge = findViewById(R.id.playerHudBadge)
         errorOverlay = findViewById(R.id.playerErrorOverlay)
         errorDetail = findViewById(R.id.playerErrorDetail)
+        btnErrorSwitchSource = findViewById(R.id.btnErrorSwitchSource)
+        btnNextEpisodePrompt = findViewById(R.id.btnNextEpisodePrompt)
         osdContainer = findViewById(R.id.playerOsdContainer)
         titleText = findViewById(R.id.playerTitleText)
         metaText = findViewById(R.id.playerMetaText)
@@ -296,7 +341,11 @@ class NativePlayerActivity : AppCompatActivity() {
         btnPlayPause = findViewById(R.id.btnPlayerPlayPause)
         btnRwd = findViewById(R.id.btnPlayerRwd)
         btnFwd = findViewById(R.id.btnPlayerFwd)
+        btnIntroSkip = findViewById(R.id.btnPlayerIntroSkip)
         btnRestart = findViewById(R.id.btnPlayerRestart)
+        btnNextEp = findViewById(R.id.btnPlayerNextEp)
+        btnSources = findViewById(R.id.btnPlayerSources)
+        btnBuffer = findViewById(R.id.btnPlayerBuffer)
         btnQuality = findViewById(R.id.btnPlayerQuality)
         btnAudio = findViewById(R.id.btnPlayerAudio)
         btnSubtitle = findViewById(R.id.btnPlayerSubtitle)
@@ -304,7 +353,14 @@ class NativePlayerActivity : AppCompatActivity() {
         btnBack = findViewById(R.id.btnPlayerBack)
 
         titleText.text = videoTitle
-        metaText.text = "$siteName · Yerel Donanım Oynatıcı (${streamKind.name})"
+        val curHostLabel = streamList.getOrNull(currentStreamIndex)?.hostLabel ?: siteName
+        metaText.text = "$siteName · $curHostLabel (${streamKind.name}) · ${activeBufferProfile.sizeMb} MB"
+        btnBuffer.text = "Tampon: ${activeBufferProfile.sizeMb}M"
+        btnNextEp.visibility = if (nextEpisodeUrl.isNotBlank()) View.VISIBLE else View.GONE
+        val hasMultiStreams = streamList.size > 1
+        btnSources.visibility = if (hasMultiStreams) View.VISIBLE else View.GONE
+        btnSources.text = "Kaynak (${currentStreamIndex + 1}/${streamList.size})"
+        btnErrorSwitchSource.visibility = if (hasMultiStreams) View.VISIBLE else View.GONE
     }
 
     private fun setupButtons() {
@@ -320,11 +376,29 @@ class NativePlayerActivity : AppCompatActivity() {
             stepSeek(+30_000L, immediate = true)
             resetOsdAutoHide()
         }
+        btnIntroSkip.setOnClickListener {
+            stepSeek(+85_000L, immediate = true)
+            resetOsdAutoHide()
+        }
         btnRestart.setOnClickListener {
             player?.seekTo(0L)
             lastKnownPositionMs = 0L
             showHud("↺ Baştan başlatıldı")
             updateProgressUi()
+            resetOsdAutoHide()
+        }
+        btnNextEp.setOnClickListener { openNextEpisode() }
+        btnNextEpisodePrompt.setOnClickListener { openNextEpisode() }
+        btnSources.setOnClickListener { showSourcesPicker() }
+        btnBuffer.setOnClickListener {
+            BufferDialogHelper.showTestAndPickerDialog(this) { newMb ->
+                activeBufferProfile = BufferAdvisor.profileFor(newMb)
+                btnBuffer.text = "Tampon: ${activeBufferProfile.sizeMb}M"
+                val curHostLabel = streamList.getOrNull(currentStreamIndex)?.hostLabel ?: siteName
+                metaText.text = "$siteName · $curHostLabel (${streamKind.name}) · ${activeBufferProfile.sizeMb} MB"
+                initExoPlayer(startPositionMs = lastKnownPositionMs)
+                showHud("Tampon güncellendi: ${activeBufferProfile.sizeMb} MB")
+            }
             resetOsdAutoHide()
         }
         btnQuality.setOnClickListener { showQualityPicker() }
@@ -333,6 +407,12 @@ class NativePlayerActivity : AppCompatActivity() {
         btnExternal.setOnClickListener { openInExternalPlayer() }
         btnBack.setOnClickListener { finishWithSavedProgress() }
 
+        findViewById<Button>(R.id.btnErrorRefreshToken).setOnClickListener {
+            requestTokenRefreshInBrowser()
+        }
+        btnErrorSwitchSource.setOnClickListener {
+            showSourcesPicker()
+        }
         findViewById<Button>(R.id.btnErrorRetry).setOnClickListener {
             errorOverlay.visibility = View.GONE
             retryCount = 0
@@ -362,7 +442,7 @@ class NativePlayerActivity : AppCompatActivity() {
         releasePlayer()
         errorOverlay.visibility = View.GONE
         loadingOverlay.visibility = View.VISIBLE
-        loadingText.text = "Donanım oynatıcı hazırlanıyor..."
+        loadingText.text = "Donanım oynatıcı hazırlanıyor (${activeBufferProfile.sizeMb} MB)..."
 
         val ua = headersMap.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
             ?: BrowserActivity.DEFAULT_DESKTOP_UA
@@ -380,16 +460,16 @@ class NativePlayerActivity : AppCompatActivity() {
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(22_000)
 
-        // Memory-safe LoadControl tuned specifically for Sony KD-55XF9005 (2 GB RAM / MT5891)
+        val buf = activeBufferProfile
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                45_000, // maxBufferMs
-                2_500,  // bufferForPlaybackMs
-                5_000   // bufferForPlaybackAfterRebufferMs
+                buf.minBufferMs,
+                buf.maxBufferMs,
+                buf.bufferForPlaybackMs,
+                buf.bufferForPlaybackAfterRebufferMs
             )
-            .setBackBuffer(15_000, false)
-            .setTargetBufferBytes(24 * 1024 * 1024)
+            .setBackBuffer(buf.backBufferMs, false)
+            .setTargetBufferBytes(buf.targetBufferBytes)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
 
@@ -449,8 +529,13 @@ class NativePlayerActivity : AppCompatActivity() {
                         loadingOverlay.visibility = View.GONE
                         lastKnownPositionMs = 0L
                         persistProgress()
-                        showHud("Bölüm tamamlandı")
+                        if (nextEpisodeUrl.isNotBlank()) {
+                            showHud("Bölüm bitti · Sonraki bölüm hazır")
+                        } else {
+                            showHud("Bölüm tamamlandı")
+                        }
                         setOsdVisible(true)
+                        updateNextEpisodePromptVisibility()
                         updatePlayPauseButton()
                     }
                     Player.STATE_IDLE -> Unit
@@ -479,8 +564,17 @@ class NativePlayerActivity : AppCompatActivity() {
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                ServiceBridge.logger.log("PLAYER", "ExoPlayer hata: ${error.errorCodeName} - ${error.message}")
-                if (retryCount < 2) {
+                val httpCode = findHttpStatusCode(error)
+                val httpLabel = if (httpCode != null) " HTTP $httpCode" else ""
+                val safeTarget = StreamSniffer.extractSafeUrlForLog(streamUrl)
+                val safeHdrs = StreamSniffer.redactHeadersForLog(headersMap)
+                ServiceBridge.logger.log(
+                    "STREAM",
+                    "Hata:${httpLabel} ${error.errorCodeName} host=$safeTarget retry=$retryCount hdrs=[$safeHdrs]"
+                )
+
+                val tokenRejected = httpCode in listOf(401, 403, 410)
+                if (!tokenRejected && retryCount < 2) {
                     retryCount++
                     val resumeAt = lastKnownPositionMs.coerceAtLeast(0L)
                     loadingOverlay.visibility = View.VISIBLE
@@ -492,9 +586,35 @@ class NativePlayerActivity : AppCompatActivity() {
                     }, 1500L)
                     return
                 }
+
+                // Try next captured alternate stream automatically before showing error screen
+                if (streamList.size > 1 && autoFailoverCount < (streamList.size - 1)) {
+                    autoFailoverCount++
+                    currentStreamIndex = (currentStreamIndex + 1) % streamList.size
+                    val nextStream = streamList[currentStreamIndex]
+                    applyActiveStream(nextStream)
+                    btnSources.text = "Kaynak (${currentStreamIndex + 1}/${streamList.size})"
+                    retryCount = 0
+                    showHud("↻ Alternatif kaynağa geçiliyor: ${nextStream.hostLabel}")
+                    handler.postDelayed({
+                        if (!isFinishing && !isDestroyed) {
+                            initExoPlayer(startPositionMs = lastKnownPositionMs.coerceAtLeast(0L))
+                        }
+                    }, 600L)
+                    return
+                }
+
                 loadingOverlay.visibility = View.GONE
-                val reason = error.cause?.message ?: error.errorCodeName
-                showError("Akış hatası: $reason\n\nToken süresi dolmuş olabilir. Tarayıcıya dönüp videoya tekrar tıklayabilir veya dış oynatıcıda açabilirsiniz.")
+                val reason = if (httpCode != null) {
+                    "HTTP $httpCode (${error.errorCodeName})"
+                } else {
+                    error.cause?.message ?: error.errorCodeName
+                }
+                showError(
+                    "Akış hatası: $reason\n\n" +
+                        "Yayın jetonu (ör. X-Sp) süresi dolmuş olabilir. " +
+                        "'Kaynağı Yenile' ile sayfa arka planda tazelenip kaldığın saniyeden açılır."
+                )
             }
         })
 
@@ -524,6 +644,78 @@ class NativePlayerActivity : AppCompatActivity() {
         exo.setMediaItem(mediaItem, startPositionMs.coerceAtLeast(0L))
         exo.prepare()
         exo.playWhenReady = true
+    }
+
+    private fun findHttpStatusCode(error: Throwable?): Int? {
+        var cur: Throwable? = error
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) {
+                return cur.responseCode
+            }
+            cur = cur.cause
+            depth++
+        }
+        return null
+    }
+
+    private fun showSourcesPicker() {
+        if (streamList.size <= 1) {
+            Toast.makeText(this, "Bu sayfada tek akış yakalandı.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val labels = streamList.mapIndexed { idx, s ->
+            val activeMark = if (idx == currentStreamIndex) " ✓" else ""
+            val short = StreamSniffer.extractSafeUrlForLog(s.url)
+            "${idx + 1}. [${s.kind.name}] ${s.hostLabel}$activeMark\n$short"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Yayın Kaynağını Değiştir")
+            .setItems(labels) { _, which ->
+                if (which == currentStreamIndex && errorOverlay.visibility != View.VISIBLE) return@setItems
+                currentStreamIndex = which
+                autoFailoverCount = 0
+                retryCount = 0
+                applyActiveStream(streamList[which])
+                btnSources.text = "Kaynak (${currentStreamIndex + 1}/${streamList.size})"
+                errorOverlay.visibility = View.GONE
+                initExoPlayer(startPositionMs = lastKnownPositionMs)
+                showHud("Kaynak: ${streamList[which].hostLabel}")
+                resetOsdAutoHide()
+            }
+            .setNegativeButton("Kapat", null)
+            .show()
+    }
+
+    private fun requestTokenRefreshInBrowser() {
+        persistProgress()
+        val data = Intent().apply {
+            putExtra(EXTRA_PAGE_URL, pageUrl)
+        }
+        setResult(RESULT_REFRESH_STREAM, data)
+        finish()
+    }
+
+    private fun openNextEpisode() {
+        if (nextEpisodeUrl.isBlank()) return
+        persistProgress()
+        val data = Intent().apply {
+            putExtra(EXTRA_TARGET_URL, nextEpisodeUrl)
+        }
+        setResult(RESULT_OPEN_URL, data)
+        finish()
+    }
+
+    private fun updateNextEpisodePromptVisibility() {
+        if (nextEpisodeUrl.isBlank() || errorOverlay.visibility == View.VISIBLE) {
+            btnNextEpisodePrompt.visibility = View.GONE
+            return
+        }
+        val nearEnd = lastKnownDurationMs > 120_000L &&
+            (lastKnownDurationMs - lastKnownPositionMs) in 0L..40_000L
+        val ended = player?.playbackState == Player.STATE_ENDED
+        btnNextEpisodePrompt.visibility = if (!osdVisible && (nearEnd || ended)) View.VISIBLE else View.GONE
     }
 
     private fun applyVideoAspectRatio(videoSize: VideoSize) {
@@ -595,6 +787,7 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun setOsdVisible(visible: Boolean) {
         osdVisible = visible
         osdContainer.visibility = if (visible) View.VISIBLE else View.GONE
+        updateNextEpisodePromptVisibility()
         handler.removeCallbacks(hideOsdRunnable)
         if (visible) {
             updatePlayPauseButton()
@@ -636,7 +829,7 @@ class NativePlayerActivity : AppCompatActivity() {
         val fmt = p.videoFormat
         val resLabel = if (fmt != null && fmt.height > 0) "${fmt.height}p" else "Oto"
         val bufSec = ((p.bufferedPosition - p.currentPosition).coerceAtLeast(0L)) / 1000L
-        clockBadge.text = "HW · $resLabel · Tampon: ${bufSec}s"
+        clockBadge.text = "HW · $resLabel · Tampon: ${bufSec}s (${activeBufferProfile.sizeMb}M)"
     }
 
     private fun showQualityPicker() {
@@ -794,10 +987,11 @@ class NativePlayerActivity : AppCompatActivity() {
     private fun showError(msg: String) {
         loadingOverlay.visibility = View.GONE
         osdContainer.visibility = View.GONE
+        btnNextEpisodePrompt.visibility = View.GONE
         osdVisible = false
         errorDetail.text = msg
         errorOverlay.visibility = View.VISIBLE
-        findViewById<Button>(R.id.btnErrorRetry).requestFocus()
+        findViewById<Button>(R.id.btnErrorRefreshToken).requestFocus()
     }
 
     private fun persistProgress() {
@@ -892,7 +1086,6 @@ class NativePlayerActivity : AppCompatActivity() {
             return super.dispatchKeyEvent(event)
         }
 
-        // Universal hardware media keys work regardless of OSD visibility
         if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             when (keyCode) {
                 KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
@@ -933,7 +1126,13 @@ class NativePlayerActivity : AppCompatActivity() {
         if (action == KeyEvent.ACTION_DOWN) {
             when (keyCode) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                    if (event.repeatCount == 0) togglePlayPause()
+                    if (event.repeatCount == 0) {
+                        if (btnNextEpisodePrompt.visibility == View.VISIBLE) {
+                            openNextEpisode()
+                        } else {
+                            togglePlayPause()
+                        }
+                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_LEFT -> {
@@ -968,16 +1167,24 @@ class NativePlayerActivity : AppCompatActivity() {
         const val EXTRA_STREAM_URL = "extra_stream_url"
         const val EXTRA_STREAM_KIND = "extra_stream_kind"
         const val EXTRA_HEADERS_JSON = "extra_headers_json"
+        const val EXTRA_STREAMS_JSON = "extra_streams_json"
         const val EXTRA_SUBTITLES_JSON = "extra_subtitles_json"
         const val EXTRA_PAGE_URL = "extra_page_url"
+        const val EXTRA_NEXT_EP_URL = "extra_next_ep_url"
         const val EXTRA_TITLE = "extra_title"
         const val EXTRA_SITE_NAME = "extra_site_name"
+        const val EXTRA_TARGET_URL = "extra_target_url"
+
+        const val RESULT_REFRESH_STREAM = 101
+        const val RESULT_OPEN_URL = 102
 
         fun createIntent(
             context: Context,
             stream: StreamSniffer.CapturedStream,
+            allStreams: List<StreamSniffer.CapturedStream>,
             subtitles: List<StreamSniffer.CapturedSubtitle>,
             pageUrl: String,
+            nextEpisodeUrl: String?,
             title: String,
             siteName: String
         ): Intent {
@@ -996,12 +1203,15 @@ class NativePlayerActivity : AppCompatActivity() {
                     }
                 )
             }
+            val sortedStreams = allStreams.sortedByDescending { it.score }
             return Intent(context, NativePlayerActivity::class.java).apply {
                 putExtra(EXTRA_STREAM_URL, stream.url)
                 putExtra(EXTRA_STREAM_KIND, stream.kind.name)
                 putExtra(EXTRA_HEADERS_JSON, headersObj.toString())
+                putExtra(EXTRA_STREAMS_JSON, StreamSniffer.serializeStreamsJson(sortedStreams))
                 putExtra(EXTRA_SUBTITLES_JSON, subsArr.toString())
                 putExtra(EXTRA_PAGE_URL, pageUrl)
+                putExtra(EXTRA_NEXT_EP_URL, nextEpisodeUrl.orEmpty())
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_SITE_NAME, siteName)
             }
