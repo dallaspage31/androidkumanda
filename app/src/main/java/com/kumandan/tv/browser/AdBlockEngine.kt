@@ -210,7 +210,10 @@ object AdBlockEngine {
         "superbetin", "rexbet", "sahabet", "dinamobet", "tipobet",
         "jojobet", "onwin", "bahsegel", "tumbet", "betist", "pinupbet",
         "popunder", "clickadu", "adsterra", "propellerads", "exoclick",
-        "juicyads", "trafficjunky", "hilltopads", "popcash", "popads"
+        "juicyads", "trafficjunky", "hilltopads", "popcash", "popads",
+        "denemebonus", "freespin", "betconstruct", "monetag", "alwingulla",
+        "effectivegatecpm", "highperformanceformat", "profitabledisplay",
+        "bahis", "casino", "rulet", "bonanza"
     )
 
     private val SAFE_CROSS_DOMAIN_SUFFIXES: Set<String> = hashSetOf(
@@ -316,12 +319,12 @@ object AdBlockEngine {
         val root = registrableRoot(host)
         val mainLabel = root.substringBefore('.')
         if (BETTING_OR_AD_HOST_TOKENS.any { token ->
-                mainLabel == token || (token.length >= 6 && mainLabel.contains(token))
+                mainLabel == token || ((token.length >= 6 || token == "bahis" || token == "rulet") && mainLabel.contains(token))
             }
         ) {
             return true
         }
-        if (mainLabel.startsWith("ad.") || mainLabel.startsWith("ads.") || host.startsWith("ads.") || host.startsWith("adserver.")) {
+        if (host.startsWith("ad.") || host.startsWith("ads.") || host.startsWith("adserver.") || host.startsWith("pop.") || host.startsWith("trk.")) {
             return true
         }
         return false
@@ -340,6 +343,10 @@ object AdBlockEngine {
         if (!adBlockEnabled) return false
         val lower = url.trim().lowercase(Locale.US)
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return false
+        }
+        // Never block Cloudflare Turnstile, reCAPTCHA, hCaptcha, or /cdn-cgi/ challenge resources
+        if (BrowserIdentity.isVerificationInfraUrl(lower)) {
             return false
         }
         val host = extractHost(lower)
@@ -400,6 +407,21 @@ object AdBlockEngine {
         return hasDigits && baseOld.length >= 4 && baseOld == baseNew
     }
 
+    /**
+     * Subframe/iframe navigation guard: blocks bad schemes and known ad/betting domains
+     * without breaking legitimate video embed CDNs or Cloudflare Turnstile iframes.
+     */
+    fun shouldBlockSubframeNavigation(targetUrl: String, adBlockEnabled: Boolean): Boolean {
+        val lower = targetUrl.trim().lowercase(Locale.US)
+        if (lower == "about:blank" || lower == "about:srcdoc") return false
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return true
+        }
+        if (BrowserIdentity.isVerificationInfraUrl(lower)) return false
+        val targetHost = extractHost(lower) ?: return true
+        return adBlockEnabled && isAdOrBettingDomain(targetHost)
+    }
+
     fun shouldBlockNavigation(
         targetUrl: String,
         currentPageUrl: String?,
@@ -409,10 +431,13 @@ object AdBlockEngine {
         isRedirect: Boolean = false
     ): Boolean {
         val lower = targetUrl.trim().lowercase(Locale.US)
-        if (lower == "about:blank") return false
+        if (lower == "about:blank" || lower == "about:srcdoc") return false
         if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             // Block intent://, market://, javascript: popup hijacks
             return true
+        }
+        if (BrowserIdentity.isVerificationInfraUrl(lower)) {
+            return false
         }
 
         val targetHost = extractHost(lower) ?: return true
@@ -425,7 +450,7 @@ object AdBlockEngine {
         }
 
         val currentLower = currentPageUrl.trim().lowercase(Locale.US)
-        if (currentLower == "about:blank") return false
+        if (currentLower == "about:blank" || currentLower == "about:srcdoc") return false
         val currentHost = extractHost(currentLower) ?: return false
 
         // Allow same host or same registrable root domain (e.g. m.site.com -> www.site.com)
@@ -452,24 +477,29 @@ object AdBlockEngine {
         return true
     }
 
-    const val PRE_INJECT_GUARD_JS: String = """
-        (function() {
-            try {
-                try {
-                    window.open = function() { return null; };
-                } catch (e) {}
-            } catch (e) {}
-        })();
-    """
+    /**
+     * Kept intentionally empty: popups are blocked natively by Chromium via
+     * setSupportMultipleWindows(true) + WebChromeClient.onCreateWindow() rather than
+     * mutating window.open, which triggers anti-tamper bot checks.
+     */
+    const val PRE_INJECT_GUARD_JS: String = ""
 
     /**
      * Android 9 (API 28) WebView compatible cosmetic ad blocker & bounded overlay sweeper.
-     * Pure CSS3 selectors (no :has/:is/:where) with zero continuous background JS timers during playback.
+     * Pure CSS3 selectors (no :has/:is/:where), zero continuous background timers,
+     * no core JS API tampering (no window.open override), and skips verification challenges.
      */
     const val COSMETIC_HIDE_JS: String = """
         (function() {
             try {
-                try { window.open = function() { return null; }; } catch (e) {}
+                var hrefLower = (window.location && window.location.href ? window.location.href : '').toLowerCase();
+                if (hrefLower.indexOf('/cdn-cgi/challenge') >= 0 ||
+                    hrefLower.indexOf('__cf_chl_') >= 0 ||
+                    hrefLower.indexOf('challenges.cloudflare.com') >= 0 ||
+                    document.getElementById('challenge-running') ||
+                    document.getElementById('cf-challenge-running')) {
+                    return;
+                }
                 if (!window.__kumandanAdStyle) {
                     window.__kumandanAdStyle = true;
                     var style = document.createElement('style');
@@ -494,7 +524,7 @@ object AdBlockEngine {
                         var candidates = document.querySelectorAll('[class*="ad-overlay"], [class*="reklam"], [id*="reklam"], [class*="popup-ad"]');
                         for (var i = 0; i < candidates.length; i++) {
                             var c = candidates[i];
-                            if (!c.querySelector('video, iframe, input, textarea')) {
+                            if (!c.shadowRoot && !c.querySelector('video, iframe, input, textarea')) {
                                 hideEl(c);
                             }
                         }
@@ -505,6 +535,9 @@ object AdBlockEngine {
                         var limit = Math.min(all.length, 320);
                         for (var j = 0; j < limit; j++) {
                             var el = all[j];
+                            if (el.shadowRoot) continue;
+                            var cls = (el.className && typeof el.className === 'string') ? el.className.toLowerCase() : '';
+                            if (cls.indexOf('turnstile') >= 0 || cls.indexOf('captcha') >= 0 || cls.indexOf('challenge') >= 0) continue;
                             if (el.querySelector('video, iframe, input, textarea, button')) continue;
                             var st = window.getComputedStyle(el);
                             if (st.position !== 'fixed' && st.position !== 'absolute') continue;

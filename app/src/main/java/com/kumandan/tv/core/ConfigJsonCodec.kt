@@ -56,7 +56,7 @@ object ConfigJsonCodec {
             hiddenPackages = hiddenList,
             adBlockEnabled = obj.optBoolean("adBlockEnabled", true),
             strictRedirectGuard = obj.optBoolean("strictRedirectGuard", true),
-            desktopUserAgent = obj.optBoolean("desktopUserAgent", true),
+            desktopUserAgent = obj.optBoolean("desktopUserAgent", false),
             browserZoomPercent = zoom,
             cursorSpeedMode = cursorSpeed,
             browserNavMode = navMode,

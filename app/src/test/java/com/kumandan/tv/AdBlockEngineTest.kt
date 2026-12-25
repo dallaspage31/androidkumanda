@@ -136,10 +136,30 @@ class AdBlockEngineTest {
     fun detectsSuspiciousBettingAndAdHostsWhileAllowingLegitimateSites() {
         assertTrue(AdBlockEngine.isSuspiciousAdOrBettingHost("meritking914.com"))
         assertTrue(AdBlockEngine.isSuspiciousAdOrBettingHost("casibom482.com"))
+        assertTrue(AdBlockEngine.isSuspiciousAdOrBettingHost("denemebonus2026.xyz"))
+        assertTrue(AdBlockEngine.isSuspiciousAdOrBettingHost("kralbahis77.com"))
+        assertTrue(AdBlockEngine.isSuspiciousAdOrBettingHost("ad.example-cdn.net"))
 
         assertFalse(AdBlockEngine.isSuspiciousAdOrBettingHost("google.com"))
         assertFalse(AdBlockEngine.isSuspiciousAdOrBettingHost("tabii.com"))
         assertFalse(AdBlockEngine.isSuspiciousAdOrBettingHost("puhutv.com"))
+        assertFalse(AdBlockEngine.isSuspiciousAdOrBettingHost("alphabet.com"))
+    }
+
+    @Test
+    fun allowsVerificationInfraAndSeparatesSubframeFiltering() {
+        val current = "https://www.hdfilmcehennemi.nl/film/test"
+        assertFalse(AdBlockEngine.shouldBlockRequest("https://challenges.cloudflare.com/turnstile/v0/api.js", adBlockEnabled = true))
+        assertFalse(AdBlockEngine.shouldBlockRequest("https://www.hdfilmcehennemi.nl/cdn-cgi/challenge-platform/scripts/jsd/main.js", adBlockEnabled = true))
+        assertFalse(AdBlockEngine.shouldBlockNavigation("about:srcdoc", current, adBlockEnabled = true, strictRedirectGuard = true))
+        assertFalse(AdBlockEngine.shouldBlockNavigation("https://challenges.cloudflare.com/cdn-cgi/challenge-platform/h/b/turnstile", current, adBlockEnabled = true, strictRedirectGuard = true))
+
+        // Subframes: allow arbitrary player CDN iframes, block ad/betting iframes & bad schemes
+        assertFalse(AdBlockEngine.shouldBlockSubframeNavigation("https://new-video-cdn.example/embed/abc", adBlockEnabled = true))
+        assertFalse(AdBlockEngine.shouldBlockSubframeNavigation("about:srcdoc", adBlockEnabled = true))
+        assertTrue(AdBlockEngine.shouldBlockSubframeNavigation("https://popads.net/iframe", adBlockEnabled = true))
+        assertTrue(AdBlockEngine.shouldBlockSubframeNavigation("https://casibom888.com/banner", adBlockEnabled = true))
+        assertTrue(AdBlockEngine.shouldBlockSubframeNavigation("intent://open#Intent;end", adBlockEnabled = true))
     }
 
     @Test
@@ -169,12 +189,15 @@ class AdBlockEngineTest {
     }
 
     @Test
-    fun cosmeticHideJsIsAndroid9CompatibleAndDisablesWindowOpen() {
+    fun cosmeticHideJsIsAndroid9CompatibleAndDoesNotTamperWindowOpen() {
         val js = AdBlockEngine.COSMETIC_HIDE_JS
         assertFalse("Must not use CSS :has() on Android 9 WebView", js.contains(":has("))
         assertFalse("Must not use CSS :is() on Android 9 WebView", js.contains(":is("))
         assertFalse("Must not use CSS :where() on Android 9 WebView", js.contains(":where("))
-        assertTrue("Must neutralize window.open popups", js.contains("window.open"))
+        assertFalse("Must not monkey-patch window.open (triggers anti-bot checks)", js.contains("window.open"))
+        assertTrue("PRE_INJECT_GUARD_JS must stay empty", AdBlockEngine.PRE_INJECT_GUARD_JS.isEmpty())
+        assertTrue("Must skip Shadow DOM containers", js.contains("shadowRoot"))
+        assertTrue("Must skip turnstile containers", js.contains("turnstile"))
         assertNotNull(js)
     }
 

@@ -361,18 +361,104 @@ class TvCursorLayout @JvmOverloads constructor(
         dispatchTouchAt(targetView, x, y)
     }
 
+    private var pendingUpRunnable: Runnable? = null
+    private var pendingUpTarget: View? = null
+    private var pendingDownTime: Long = 0L
+    private var pendingTapX: Float = 0f
+    private var pendingTapY: Float = 0f
+
+    private fun obtainFingerEvent(
+        downTime: Long,
+        eventTime: Long,
+        action: Int,
+        x: Float,
+        y: Float
+    ): MotionEvent {
+        val props = arrayOf(
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        )
+        val coords = arrayOf(
+            MotionEvent.PointerCoords().apply {
+                this.x = x
+                this.y = y
+                pressure = if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) 0f else 1.0f
+                size = 0.05f
+            }
+        )
+        return MotionEvent.obtain(
+            downTime,
+            eventTime,
+            action,
+            1,
+            props,
+            coords,
+            0,
+            0,
+            1.0f,
+            1.0f,
+            0,
+            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0
+        )
+    }
+
+    private fun cancelPendingTap() {
+        val r = pendingUpRunnable ?: return
+        handler.removeCallbacks(r)
+        pendingUpRunnable = null
+        val target = pendingUpTarget
+        pendingUpTarget = null
+        if (target != null) {
+            val cancel = obtainFingerEvent(
+                downTime = pendingDownTime,
+                eventTime = SystemClock.uptimeMillis(),
+                action = MotionEvent.ACTION_CANCEL,
+                x = pendingTapX,
+                y = pendingTapY
+            )
+            try {
+                target.dispatchTouchEvent(cancel)
+            } catch (_: Throwable) {
+            } finally {
+                cancel.recycle()
+            }
+        }
+    }
+
     private fun dispatchTouchAt(targetView: View, x: Float, y: Float) {
-        val now = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, x, y, 0).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
+        cancelPendingTap()
+        val downTime = SystemClock.uptimeMillis()
+        pendingDownTime = downTime
+        pendingTapX = x
+        pendingTapY = y
+        pendingUpTarget = targetView
+
+        val down = obtainFingerEvent(downTime, downTime, MotionEvent.ACTION_DOWN, x, y)
+        try {
+            targetView.dispatchTouchEvent(down)
+        } finally {
+            down.recycle()
         }
-        val up = MotionEvent.obtain(now, now + 45L, MotionEvent.ACTION_UP, x, y, 0).apply {
-            source = InputDevice.SOURCE_TOUCHSCREEN
+
+        val upRunnable = Runnable {
+            pendingUpRunnable = null
+            val target = pendingUpTarget ?: return@Runnable
+            pendingUpTarget = null
+            val upTime = SystemClock.uptimeMillis().coerceAtLeast(downTime + 1L)
+            val up = obtainFingerEvent(downTime, upTime, MotionEvent.ACTION_UP, x, y)
+            try {
+                target.dispatchTouchEvent(up)
+            } catch (_: Throwable) {
+            } finally {
+                up.recycle()
+            }
         }
-        targetView.dispatchTouchEvent(down)
-        targetView.dispatchTouchEvent(up)
-        down.recycle()
-        up.recycle()
+        pendingUpRunnable = upRunnable
+        handler.postDelayed(upRunnable, TAP_HOLD_DURATION_MS)
 
         clickPulseAlpha = 230
         invalidate()
@@ -392,11 +478,13 @@ class TvCursorLayout @JvmOverloads constructor(
     override fun onDetachedFromWindow() {
         stopTicker()
         cancelCursorLongPress()
+        cancelPendingTap()
         super.onDetachedFromWindow()
     }
 
     companion object {
         private const val TICK_INTERVAL_MS = 33L
         private const val EDGE_SCROLL_THROTTLE_MS = 95L
+        private const val TAP_HOLD_DURATION_MS = 65L
     }
 }

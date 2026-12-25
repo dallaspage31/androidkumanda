@@ -153,7 +153,14 @@ class BrowserActivity : AppCompatActivity() {
     @Volatile
     private var cachedAutoNativePlayer: Boolean = true
     @Volatile
-    private var cachedUserAgent: String = DEFAULT_DESKTOP_UA
+    private var systemDefaultUserAgent: String = ""
+    @Volatile
+    private var cachedUserAgent: String = ""
+    private var installedWebViewLabel: String = "Bilinmiyor"
+    private var installedWebViewMajor: Int? = null
+    private var isTempChallengeCursorActive: Boolean = false
+    private var activePopupProbe: WebView? = null
+    private var popupProbeCleanupRunnable: Runnable? = null
 
     private val capturedStreamsLock = Any()
     private val capturedStreams = LinkedHashMap<String, StreamSniffer.CapturedStream>()
@@ -187,6 +194,8 @@ class BrowserActivity : AppCompatActivity() {
     private var pendingMirrorNewUrl: String? = null
     @Volatile
     private var lastMainPageUrl: String? = null
+    @Volatile
+    private var lastMainPageTitle: String? = null
 
     private var currentNavMode: Int = AppConfig.NAV_MODE_SMART_FOCUS
     private var lastSmartFocusXRatio: Float = 0.5f
@@ -263,7 +272,7 @@ class BrowserActivity : AppCompatActivity() {
     private val autoOpenNativeRunnable = Runnable {
         val stream = latestStream ?: return@Runnable
         val curPage = lastMainPageUrl.orEmpty()
-        val shouldAuto = cachedAutoNativePlayer || forceAutoOpenAfterRefresh
+        val shouldAuto = (cachedAutoNativePlayer && StreamSniffer.shouldAutoOpenStream(stream)) || forceAutoOpenAfterRefresh
         if (!shouldAuto ||
             isFinishing ||
             isDestroyed ||
@@ -363,6 +372,11 @@ class BrowserActivity : AppCompatActivity() {
         if (customVideoView == null) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
+        destroyPopupProbe()
+        try {
+            CookieManager.getInstance().flush()
+        } catch (_: Throwable) {
+        }
         webView.onPause()
         super.onPause()
     }
@@ -382,6 +396,7 @@ class BrowserActivity : AppCompatActivity() {
         activeInputDialog?.dismiss()
         activeInputDialog = null
         voiceTargetEditRef = null
+        destroyPopupProbe()
         uiHandler.removeCallbacksAndMessages(null)
         try {
             webView.stopLoading()
@@ -525,13 +540,35 @@ class BrowserActivity : AppCompatActivity() {
         settings.databaseEnabled = true
         settings.mediaPlaybackRequiresUserGesture = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-        settings.setSupportMultipleWindows(false)
+        // Enable multi-window so target="_blank" and window.open() hit onCreateWindow() instead
+        // of hijacking the main tab — without monkey-patching window.open in JS.
+        settings.setSupportMultipleWindows(true)
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
         settings.builtInZoomControls = false
         settings.displayZoomControls = false
         settings.allowFileAccess = false
+        settings.allowContentAccess = true
+
+        systemDefaultUserAgent = try {
+            WebSettings.getDefaultUserAgent(this).orEmpty()
+        } catch (_: Throwable) {
+            settings.userAgentString.orEmpty()
+        }.ifBlank { DEFAULT_DESKTOP_UA }
+
+        try {
+            val wvPkg = WebView.getCurrentWebViewPackage()
+            val pkgName = wvPkg?.packageName ?: "unknown"
+            val verName = wvPkg?.versionName ?: "?"
+            installedWebViewMajor = BrowserIdentity.extractChromiumMajorVersion(systemDefaultUserAgent)
+                ?: verName.substringBefore('.').toIntOrNull()
+            installedWebViewLabel = "Chrome/${installedWebViewMajor ?: "?"} ($pkgName $verName)"
+            ServiceBridge.logger.log("WEB", "WebView motoru: $installedWebViewLabel")
+        } catch (_: Throwable) {
+            installedWebViewMajor = BrowserIdentity.extractChromiumMajorVersion(systemDefaultUserAgent)
+            installedWebViewLabel = "Chrome/${installedWebViewMajor ?: "?"}"
+        }
 
         val cfg = ServiceBridge.configRepository.currentConfig()
         cachedAdBlockEnabled = cfg.adBlockEnabled
@@ -550,7 +587,7 @@ class BrowserActivity : AppCompatActivity() {
 
         webView.addJavascriptInterface(JsInputBridge(), "KumandanBridge")
         webView.setDownloadListener { url, _, _, _, _ ->
-            ServiceBridge.logger.log("WEB", "İndirme engellendi/desteklenmiyor: $url")
+            ServiceBridge.logger.log("WEB", "İndirme engellendi/desteklenmiyor: ${StreamSniffer.extractSafeUrlForLog(url)}")
             showThrottledToast("Dosya indirme devre dışı; medyayı doğrudan tarayıcıda oynatabilirsiniz.")
         }
 
@@ -564,7 +601,11 @@ class BrowserActivity : AppCompatActivity() {
                     recordBlockedAndScheduleUi()
                     return emptyBlockedResponse()
                 }
-                // Sniff real HLS/DASH/MP4 streams + subtitles for Native ExoPlayer handoff
+                // Skip stream sniffing during Cloudflare/verification challenges
+                if (BrowserIdentity.isChallengePageUrlOrTitle(lastMainPageUrl, lastMainPageTitle)) {
+                    return super.shouldInterceptRequest(view, request)
+                }
+                // Fast-path before calling CookieManager.getCookie() IPC on every JS/CSS/image request
                 val sub = StreamSniffer.buildSubtitle(url)
                 if (sub != null) {
                     synchronized(capturedStreamsLock) {
@@ -572,7 +613,9 @@ class BrowserActivity : AppCompatActivity() {
                             capturedSubtitles[sub.url] = sub
                         }
                     }
-                } else {
+                    return super.shouldInterceptRequest(view, request)
+                }
+                if (StreamSniffer.isPlayableStreamUrl(url) != null) {
                     val reqHeaders = request.requestHeaders
                     val cookie = try {
                         CookieManager.getInstance().getCookie(url)
@@ -583,7 +626,7 @@ class BrowserActivity : AppCompatActivity() {
                         url = url,
                         requestHeaders = reqHeaders,
                         pageUrl = lastMainPageUrl,
-                        fallbackUserAgent = cachedUserAgent,
+                        fallbackUserAgent = cachedUserAgent.ifBlank { systemDefaultUserAgent },
                         cookieHeader = cookie
                     )
                     if (captured != null) {
@@ -621,6 +664,17 @@ class BrowserActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val targetUrl = request?.url?.toString() ?: return false
+                // Subframes (video embeds, Turnstile/captcha widgets, CDNs) must never trigger main-page
+                // redirect banners or be blocked simply for being cross-origin.
+                if (!request.isForMainFrame) {
+                    if (AdBlockEngine.shouldBlockSubframeNavigation(targetUrl, cachedAdBlockEnabled)) {
+                        recordBlockedAndScheduleUi()
+                        ServiceBridge.logger.log("WEB", "Alt çerçeve reklam/şüpheli adres engellendi: ${StreamSniffer.extractSafeUrlForLog(targetUrl)}")
+                        return true
+                    }
+                    return false
+                }
+
                 val allowedUrl = allowedOnceUrl
                 if (allowedUrl != null && allowedUrl == targetUrl) {
                     allowedOnceUrl = null
@@ -638,7 +692,7 @@ class BrowserActivity : AppCompatActivity() {
                     )
                 ) {
                     recordBlockedAndScheduleUi()
-                    ServiceBridge.logger.log("WEB", "Tarayıcı yönlendirme engellendi: $targetUrl")
+                    ServiceBridge.logger.log("WEB", "Tarayıcı yönlendirme engellendi: ${StreamSniffer.extractSafeUrlForLog(targetUrl)} (gesture=${request.hasGesture()}, redirect=${request.isRedirect})")
 
                     val lower = targetUrl.trim().lowercase(Locale.US)
                     val isHttp = lower.startsWith("http://") || lower.startsWith("https://")
@@ -650,7 +704,7 @@ class BrowserActivity : AppCompatActivity() {
                         }
                     } else {
                         runOnUiThread {
-                            showThrottledToast("🛡️ Reklam / Bahis açılır penceresi engellendi")
+                            showThrottledToast("🛡️ Reklam / Bahis yönlendirmesi engellendi")
                         }
                     }
                     return true
@@ -663,23 +717,57 @@ class BrowserActivity : AppCompatActivity() {
                 isCssVideoMaximized = false
                 isInPageVideoControlActive = false
                 isCinemaModeActive = false
-                browserToolbar.visibility = View.VISIBLE
-                clearCapturedStreamsForNewPage()
-                if (!url.isNullOrBlank() && url != "about:blank" && !browserUrlEdit.hasFocus()) {
-                    browserUrlEdit.setText(url)
-                }
-                if (cachedAdBlockEnabled && view != null) {
-                    view.evaluateJavascript(AdBlockEngine.PRE_INJECT_GUARD_JS, null)
-                }
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                if (!url.isNullOrBlank() && url != "about:blank") {
+                lastMainPageTitle = null
+                if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
                     lastMainPageUrl = url
                     if (!browserUrlEdit.hasFocus()) {
                         browserUrlEdit.setText(url)
                     }
+                }
+                browserToolbar.visibility = View.VISIBLE
+                clearCapturedStreamsForNewPage()
+                // No mid-load JS tampering (PRE_INJECT_GUARD_JS is intentionally removed)
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                val pageTitle = view?.title
+                if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
+                    lastMainPageUrl = url
+                    lastMainPageTitle = pageTitle
+                    if (!browserUrlEdit.hasFocus()) {
+                        browserUrlEdit.setText(url)
+                    }
+                    try {
+                        CookieManager.getInstance().flush()
+                    } catch (_: Throwable) {
+                    }
+                }
+
+                val isChallenge = BrowserIdentity.isChallengePageUrlOrTitle(url, pageTitle)
+                if (isChallenge) {
+                    ServiceBridge.logger.log(
+                        "WEB",
+                        "Doğrulama sayfası algılandı (JS enjeksiyonu atlandı): ${StreamSniffer.extractSafeUrlForLog(url)}"
+                    )
+                    if (browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
+                        if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                            isTempChallengeCursorActive = true
+                            cursorLayout.cursorEnabled = true
+                            cursorLayout.setCursorByRatio(0.5f, 0.45f)
+                            cursorLayout.requestFocus()
+                        }
+                        showModeHud("🛡️ Doğrulama sayfası · Kutucuk varsa imleçle manuel tıklayın")
+                    }
+                    return
+                }
+
+                if (isTempChallengeCursorActive) {
+                    isTempChallengeCursorActive = false
+                    applyNavModeUi(currentNavMode, resetSmartFocus = true)
+                }
+
+                if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
                     checkMirrorBookmarkSwitch(url)
                     val token = ++pageFinishWatchRecordToken
                     recordCurrentPageWatchHistory()
@@ -721,15 +809,18 @@ class BrowserActivity : AppCompatActivity() {
                 }
             }
 
+            override fun onReceivedTitle(view: WebView?, title: String?) {
+                super.onReceivedTitle(view, title)
+                lastMainPageTitle = title
+            }
+
             override fun onCreateWindow(
                 view: WebView?,
                 isDialog: Boolean,
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
-                recordBlockedAndScheduleUi()
-                ServiceBridge.logger.log("WEB", "Popup pencere açılma girişimi engellendi.")
-                return false
+                return handlePopupWindow(view, isUserGesture, resultMsg)
             }
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -780,6 +871,132 @@ class BrowserActivity : AppCompatActivity() {
                 hideFullscreenVideo()
             }
         }
+    }
+
+    private fun destroyPopupProbe() {
+        popupProbeCleanupRunnable?.let { uiHandler.removeCallbacks(it) }
+        popupProbeCleanupRunnable = null
+        val probe = activePopupProbe ?: return
+        activePopupProbe = null
+        try {
+            probe.stopLoading()
+            probe.destroy()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun handleProposedPopupUrl(targetUrl: String, currentPageUrl: String?) {
+        val lower = targetUrl.trim().lowercase(Locale.US)
+        val isHttp = lower.startsWith("http://") || lower.startsWith("https://")
+        val targetHost = AdBlockEngine.extractHost(targetUrl)
+
+        if (!AdBlockEngine.shouldBlockNavigation(
+                targetUrl = targetUrl,
+                currentPageUrl = currentPageUrl,
+                adBlockEnabled = cachedAdBlockEnabled,
+                strictRedirectGuard = cachedStrictRedirectGuard,
+                isUserGesture = true,
+                isRedirect = false
+            )
+        ) {
+            if (isHttp && !isFinishing && !isDestroyed) {
+                webView.loadUrl(targetUrl)
+            }
+            return
+        }
+
+        recordBlockedAndScheduleUi()
+        ServiceBridge.logger.log(
+            "WEB",
+            "Popup / yeni sekme engellendi: ${StreamSniffer.extractSafeUrlForLog(targetUrl)}"
+        )
+        if (isHttp && !AdBlockEngine.isAdOrBettingDomain(targetHost)) {
+            runOnUiThread {
+                if (!isFinishing && !isDestroyed) {
+                    showRedirectBanner(targetUrl, targetHost ?: targetUrl, currentPageUrl)
+                }
+            }
+        } else {
+            runOnUiThread {
+                showThrottledToast("🛡️ Reklam açılır penceresi engellendi")
+            }
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun handlePopupWindow(
+        view: WebView?,
+        isUserGesture: Boolean,
+        resultMsg: Message?
+    ): Boolean {
+        if (!isUserGesture || view == null) {
+            recordBlockedAndScheduleUi()
+            ServiceBridge.logger.log("WEB", "Otomatik popup pencere girişimi engellendi.")
+            return false
+        }
+
+        val currentUrl = view.url ?: lastMainPageUrl
+        val hit = try {
+            view.hitTestResult
+        } catch (_: Throwable) {
+            null
+        }
+        val extraUrl = hit?.extra?.trim()
+        if (!extraUrl.isNullOrEmpty() &&
+            (hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE)
+        ) {
+            handleProposedPopupUrl(extraUrl, currentUrl)
+            return false
+        }
+
+        val transport = resultMsg?.obj as? WebView.WebViewTransport ?: run {
+            recordBlockedAndScheduleUi()
+            ServiceBridge.logger.log("WEB", "İsimsiz popup pencere engellendi.")
+            return false
+        }
+
+        destroyPopupProbe()
+        val probe = try {
+            WebView(this).apply {
+                settings.javaScriptEnabled = false
+                settings.blockNetworkImage = true
+                settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            }
+        } catch (_: Throwable) {
+            recordBlockedAndScheduleUi()
+            return false
+        }
+        activePopupProbe = probe
+        val cleanup = Runnable {
+            destroyPopupProbe()
+        }
+        popupProbeCleanupRunnable = cleanup
+        uiHandler.postDelayed(cleanup, 3000L)
+
+        var handled = false
+        probe.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                val url = req?.url?.toString()
+                if (!handled && !url.isNullOrBlank()) {
+                    handled = true
+                    destroyPopupProbe()
+                    handleProposedPopupUrl(url, currentUrl)
+                }
+                return true
+            }
+
+            override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                if (!handled && !url.isNullOrBlank() && url != "about:blank") {
+                    handled = true
+                    destroyPopupProbe()
+                    handleProposedPopupUrl(url, currentUrl)
+                }
+            }
+        }
+        transport.webView = probe
+        resultMsg.sendToTarget()
+        return true
     }
 
     private fun checkMirrorBookmarkSwitch(loadedUrl: String) {
@@ -1132,6 +1349,15 @@ class BrowserActivity : AppCompatActivity() {
                 it.copy(desktopUserAgent = !it.desktopUserAgent)
             }
             applyUserAgent(updated.desktopUserAgent)
+            Toast.makeText(
+                this,
+                if (updated.desktopUserAgent) {
+                    "Masaüstü kimliği açık (Cloudflare döngüsü yaparsa kapatın)"
+                } else {
+                    "Orijinal WebView kimliği (Önerilen)"
+                },
+                Toast.LENGTH_SHORT
+            ).show()
             if (browserSpeedDialPanel.visibility != View.VISIBLE) {
                 webView.reload()
             }
@@ -1219,12 +1445,12 @@ class BrowserActivity : AppCompatActivity() {
             btnPlayNative.visibility = View.VISIBLE
             btnPlayNative.text = "▶ Oynat"
             val curPage = lastMainPageUrl.orEmpty()
-            val shouldAuto = cachedAutoNativePlayer || forceAutoOpenAfterRefresh
+            val shouldAuto = (cachedAutoNativePlayer && StreamSniffer.shouldAutoOpenStream(updatedBest)) || forceAutoOpenAfterRefresh
             if (!forceAutoOpenAfterRefresh && streamDismissedForPageUrl == curPage) return@runOnUiThread
             val autoText = if (shouldAuto) {
                 "Donanım oynatıcıda açılıyor... (${updatedBest.kind.name})"
             } else {
-                "Donmasız donanım oynatıcıda açmak için tıklayın (${updatedBest.kind.name})"
+                "Donanım oynatıcıda açmak için tıklayın (${updatedBest.kind.name})"
             }
             streamDetectedText.text = "🎬 ${updatedBest.hostLabel} yayını yakalandı · $autoText"
             streamDetectedBar.visibility = View.VISIBLE
@@ -1411,6 +1637,7 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun toggleNavMode(preservePosition: Boolean) {
+        isTempChallengeCursorActive = false
         val updated = ServiceBridge.configRepository.updateConfig { cfg ->
             val nextMode = if (cfg.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
                 AppConfig.NAV_MODE_CURSOR
@@ -1454,28 +1681,46 @@ class BrowserActivity : AppCompatActivity() {
             "Hassas İmleç"
         }
         val streamCount = synchronized(capturedStreamsLock) { capturedStreams.size }
+        val wvBadge = if (BrowserIdentity.isWebViewOutdated(installedWebViewMajor)) {
+            "ℹ️ WebView Motoru: $installedWebViewLabel ⚠️ Güncelleyin!"
+        } else {
+            "ℹ️ WebView Motoru: $installedWebViewLabel"
+        }
         val items = arrayOf(
+            wvBadge,
             "🎬 Yerel Donanım Oynatıcı (${if (streamCount > 0) "$streamCount akış yakalandı" else "Henüz yok"})",
             "⚡ Otomatik Donanım Oynatıcı: ${if (cfg.autoNativePlayer) "AÇIK (Önerilen)" else "KAPALI"}",
             "📦 Tampon Testi & Profil (Şu an: ${cfg.playerBufferMb} MB)",
             "🎮 Gezinme Modunu Değiştir ($navName)",
             "🔒 Yönlendirme Koruması: ${if (cfg.strictRedirectGuard) "AÇIK" else "KAPALI"}",
-            "🖥️ Tarayıcı Kimliği: ${if (cfg.desktopUserAgent) "Masaüstü (PC)" else "Mobil TV"}",
+            "🌐 Tarayıcı Kimliği: ${if (cfg.desktopUserAgent) "Masaüstü (Aynı Chrome)" else "Orijinal WebView (Önerilen)"}",
             "⛶ Sayfada Videoyu Büyüt",
             "🎤 Sesle Film / Dizi Ara",
             "⌨️ Sayfa İçi Metin / Arama Yaz",
             "⌨️ Kumandan Sesli Klavyeyi Seç",
             "🔍 Sayfa Boyutu (Şu an: %${cfg.browserZoomPercent})",
             "↗️ İmleç Hızı (Şu an: $speedName)",
-            "🧹 Önbellek ve Çerezleri Temizle",
+            "🧹 Çerez & Önbelleği Temizle (Cloudflare Döngüsü)",
             "📥 Önerilen İzleme Kısayollarını Geri Yükle"
         )
         AlertDialog.Builder(this)
             .setTitle("Tarayıcı Araçları")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> showCapturedStreamsDialog()
-                    1 -> {
+                    0 -> {
+                        val advice = if (BrowserIdentity.isWebViewOutdated(installedWebViewMajor)) {
+                            "Bu TV'deki WebView motoru eski görünüyor!\n\nAndroid 9'da WebView'i Google Chrome sağlar. Google Play Store'dan 'Google Chrome' (veya 'Android System WebView') uygulamasını güncellemek Cloudflare doğrulama ve TLS uyumunu büyük ölçüde düzeltir."
+                        } else {
+                            "TV'deki WebView sürümü güncel görünüyor.\n\nCloudflare döngüsü devam ederse:\n1) 'Orijinal WebView (Önerilen)' kimliğinde olduğunuzdan emin olun.\n2) 'Çerez & Önbelleği Temizle' ile bozuk oturum çerezini sıfırlayın.\n3) Doğrulama kutucuğu çıkarsa imleçle manuel tıklayın."
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("WebView Motoru Bilgisi")
+                            .setMessage("Aktif motor: $installedWebViewLabel\n\n$advice")
+                            .setPositiveButton("Tamam", null)
+                            .show()
+                    }
+                    1 -> showCapturedStreamsDialog()
+                    2 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
                             it.copy(autoNativePlayer = !it.autoNativePlayer)
                         }
@@ -1485,9 +1730,9 @@ class BrowserActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    2 -> BufferDialogHelper.showTestAndPickerDialog(this)
-                    3 -> toggleNavMode(preservePosition = true)
-                    4 -> {
+                    3 -> BufferDialogHelper.showTestAndPickerDialog(this)
+                    4 -> toggleNavMode(preservePosition = true)
+                    5 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
                             it.copy(strictRedirectGuard = !it.strictRedirectGuard)
                         }
@@ -1497,18 +1742,27 @@ class BrowserActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    5 -> {
+                    6 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
                             it.copy(desktopUserAgent = !it.desktopUserAgent)
                         }
                         applyUserAgent(updated.desktopUserAgent)
+                        Toast.makeText(
+                            this,
+                            if (updated.desktopUserAgent) {
+                                "Masaüstü kimliği açık (Cloudflare döngüsü yaparsa kapatın)"
+                            } else {
+                                "Orijinal WebView kimliği (Önerilen)"
+                            },
+                            Toast.LENGTH_SHORT
+                        ).show()
                         if (browserSpeedDialPanel.visibility != View.VISIBLE) webView.reload()
                     }
-                    6 -> toggleCinemaMode()
-                    7 -> launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
-                    8 -> showWebInputDialog("", "", "text")
-                    9 -> KeyboardSetupHelper.activateOrOpenSettings(this)
-                    10 -> {
+                    7 -> toggleCinemaMode()
+                    8 -> launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
+                    9 -> showWebInputDialog("", "", "text")
+                    10 -> KeyboardSetupHelper.activateOrOpenSettings(this)
+                    11 -> {
                         val nextZoom = when (cfg.browserZoomPercent) {
                             100 -> 115
                             115 -> 130
@@ -1518,7 +1772,7 @@ class BrowserActivity : AppCompatActivity() {
                         ServiceBridge.configRepository.updateConfig { it.copy(browserZoomPercent = nextZoom) }
                         Toast.makeText(this, "Sayfa boyutu: %$nextZoom", Toast.LENGTH_SHORT).show()
                     }
-                    11 -> {
+                    12 -> {
                         val nextSpeed = (cfg.cursorSpeedMode + 1) % 3
                         val name = when (nextSpeed) {
                             0 -> "Hassas"
@@ -1528,14 +1782,14 @@ class BrowserActivity : AppCompatActivity() {
                         ServiceBridge.configRepository.updateConfig { it.copy(cursorSpeedMode = nextSpeed) }
                         Toast.makeText(this, "İmleç hızı: $name", Toast.LENGTH_SHORT).show()
                     }
-                    12 -> {
+                    13 -> {
                         webView.clearCache(true)
                         webView.clearHistory()
                         CookieManager.getInstance().removeAllCookies(null)
                         CookieManager.getInstance().flush()
                         Toast.makeText(this, "✅ Tarayıcı önbelleği ve çerezler temizlendi.", Toast.LENGTH_SHORT).show()
                     }
-                    13 -> {
+                    14 -> {
                         val added = ServiceBridge.configRepository.restoreDefaultBookmarks()
                         Toast.makeText(
                             this,
@@ -1657,6 +1911,8 @@ class BrowserActivity : AppCompatActivity() {
         )
         if (browserSpeedDialPanel.visibility == View.VISIBLE || customVideoView != null) {
             cursorLayout.cursorEnabled = false
+        } else if (isTempChallengeCursorActive) {
+            cursorLayout.cursorEnabled = true
         } else {
             cursorLayout.cursorEnabled = !isSmart
             if (isSmart && resetSmartFocus) {
@@ -1680,11 +1936,18 @@ class BrowserActivity : AppCompatActivity() {
         btnToggleRedirectGuard.setBackgroundResource(
             if (cfg.strictRedirectGuard) R.drawable.tv_btn_success_selector else R.drawable.tv_focus_selector
         )
-        btnToggleUa.text = if (cfg.desktopUserAgent) "🖥️ PC" else "📱 Mobil"
+        btnToggleUa.text = if (cfg.desktopUserAgent) "🖥️ Masaüstü" else "🌐 WebView"
     }
 
     private fun applyUserAgent(desktop: Boolean) {
-        val ua = if (desktop) DEFAULT_DESKTOP_UA else MOBILE_UA
+        val baseUa = systemDefaultUserAgent.ifBlank {
+            try {
+                WebSettings.getDefaultUserAgent(this)
+            } catch (_: Throwable) {
+                DEFAULT_DESKTOP_UA
+            }
+        }
+        val ua = BrowserIdentity.resolveUserAgent(baseUa, desktop)
         cachedUserAgent = ua
         webView.settings.userAgentString = ua
     }
@@ -1692,6 +1955,8 @@ class BrowserActivity : AppCompatActivity() {
     private fun showSpeedDial(visible: Boolean) {
         browserSpeedDialPanel.visibility = if (visible) View.VISIBLE else View.GONE
         if (visible) {
+            isTempChallengeCursorActive = false
+            destroyPopupProbe()
             uiHandler.removeCallbacks(autoOpenNativeRunnable)
             streamDetectedBar.visibility = View.GONE
             isInPageVideoControlActive = false
@@ -1715,9 +1980,9 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun focusContentArea() {
-        val isSmart = currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS
-        cursorLayout.cursorEnabled = !isSmart && customVideoView == null
-        if (!isSmart) {
+        val useCursor = currentNavMode != AppConfig.NAV_MODE_SMART_FOCUS || isTempChallengeCursorActive
+        cursorLayout.cursorEnabled = useCursor && customVideoView == null
+        if (useCursor && !isTempChallengeCursorActive) {
             cursorLayout.placeBelowTopEdge()
         }
         cursorLayout.requestFocus()
@@ -1949,7 +2214,7 @@ class BrowserActivity : AppCompatActivity() {
                 hideKeyboard(browserUrlEdit)
             }
             focusContentArea()
-            if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+            if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS && !isTempChallengeCursorActive) {
                 moveSmartFocus("down")
             }
             return true
@@ -2090,7 +2355,7 @@ class BrowserActivity : AppCompatActivity() {
                             focusContentArea()
                         }
                         showModeHud("🎮 Sayfa Gezinmesine Dönüldü")
-                        if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                        if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS && !isTempChallengeCursorActive) {
                             moveSmartFocus(if (keyCode == KeyEvent.KEYCODE_DPAD_UP) "up" else "down")
                         }
                     }
@@ -2098,7 +2363,7 @@ class BrowserActivity : AppCompatActivity() {
                 }
             }
 
-            if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+            if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS && !isTempChallengeCursorActive) {
                 if (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) {
                     if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
                         smartCenterLongPressFired = false

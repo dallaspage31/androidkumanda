@@ -79,7 +79,7 @@ data class AppConfig(
     val hiddenPackages: List<String> = emptyList(),
     val adBlockEnabled: Boolean = true,
     val strictRedirectGuard: Boolean = true,
-    val desktopUserAgent: Boolean = true,
+    val desktopUserAgent: Boolean = false,
     val browserZoomPercent: Int = 100,
     val cursorSpeedMode: Int = 1, // 0 = Hassas, 1 = Dengeli, 2 = Hızlı
     val browserNavMode: Int = NAV_MODE_SMART_FOCUS, // 0 = Akıllı TV Odak, 1 = İmleç Modu

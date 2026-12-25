@@ -354,6 +354,10 @@ object BrowserSmartNav {
                     var frames = document.querySelectorAll('iframe');
                     for (var i = 0; i < frames.length; i++) {
                         var fr = frames[i];
+                        var src = (fr.getAttribute('src') || '').toLowerCase();
+                        if (src.indexOf('cloudflare') >= 0 || src.indexOf('turnstile') >= 0 || src.indexOf('hcaptcha') >= 0 || src.indexOf('recaptcha') >= 0) {
+                            continue;
+                        }
                         var r = fr.getBoundingClientRect();
                         if (r.width >= 180 && r.height >= 110) {
                             if (!fr.getAttribute('allowfullscreen')) fr.setAttribute('allowfullscreen', 'true');

@@ -377,12 +377,26 @@ class ConfigRepository(context: Context) {
     }
 
     private fun loadConfig(): AppConfig {
-        val raw = prefs.getString(KEY_CONFIG_JSON, null) ?: return AppConfig()
-        return try {
-            parseConfigObject(JSONObject(raw))
-        } catch (_: Throwable) {
+        val raw = prefs.getString(KEY_CONFIG_JSON, null)
+        val parsed = if (raw == null) {
             AppConfig()
+        } else {
+            try {
+                parseConfigObject(JSONObject(raw))
+            } catch (_: Throwable) {
+                AppConfig()
+            }
         }
+        val migratedV42 = prefs.getBoolean(KEY_BROWSER_MIGRATED_V42, false)
+        if (!migratedV42) {
+            prefs.edit().putBoolean(KEY_BROWSER_MIGRATED_V42, true).apply()
+            if (raw != null && (parsed.desktopUserAgent || !parsed.strictRedirectGuard)) {
+                val fixed = parsed.copy(desktopUserAgent = false, strictRedirectGuard = true)
+                saveConfigLocked(fixed)
+                return fixed
+            }
+        }
+        return parsed
     }
 
     private fun parseConfigObject(obj: JSONObject): AppConfig = ConfigJsonCodec.parseConfigObject(obj)
@@ -512,6 +526,7 @@ class ConfigRepository(context: Context) {
         private const val KEY_WATCH_HISTORY_JSON = "watch_history_json"
         private const val KEY_BOOKMARKS_SEEDED_V3 = "bookmarks_seeded_v3"
         private const val KEY_BOOKMARKS_MIGRATED_V4 = "bookmarks_migrated_v4"
+        private const val KEY_BROWSER_MIGRATED_V42 = "browser_migrated_v42"
 
         fun normalizeUrl(raw: String): String = ConfigJsonCodec.normalizeUrl(raw)
     }

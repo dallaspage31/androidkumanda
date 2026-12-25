@@ -128,6 +128,7 @@ class KeyboardLayoutModelTest {
         assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("div#tv-spoox2 iframe"))
         assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("__kumandanFocusAndActivatePlayer"))
         assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("preparePlayerIframes"))
+        assertTrue(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS.contains("turnstile"))
 
         val epLinks = BrowserSmartNav.parseEpisodeLinksResult(
             "\"{\\\"nextUrl\\\":\\\"https://www.dizibox.live/show-7-bolum/\\\",\\\"prevUrl\\\":\\\"javascript:void(0)\\\"}\""

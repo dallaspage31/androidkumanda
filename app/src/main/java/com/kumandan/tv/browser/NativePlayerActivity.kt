@@ -445,7 +445,11 @@ class NativePlayerActivity : AppCompatActivity() {
         loadingText.text = "Donanım oynatıcı hazırlanıyor (${activeBufferProfile.sizeMb} MB)..."
 
         val ua = headersMap.entries.firstOrNull { it.key.equals("User-Agent", ignoreCase = true) }?.value
-            ?: BrowserActivity.DEFAULT_DESKTOP_UA
+            ?: try {
+                android.webkit.WebSettings.getDefaultUserAgent(this)
+            } catch (_: Throwable) {
+                BrowserActivity.DEFAULT_DESKTOP_UA
+            }
         val filteredHeaders = LinkedHashMap<String, String>()
         for ((k, v) in headersMap) {
             if (!k.equals("User-Agent", ignoreCase = true)) {

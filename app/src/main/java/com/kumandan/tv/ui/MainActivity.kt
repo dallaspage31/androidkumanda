@@ -1058,7 +1058,7 @@ class MainActivity : AppCompatActivity() {
         btnBrowserToggleRedirect.setBackgroundResource(
             if (cfg.strictRedirectGuard) R.drawable.tv_btn_success_selector else R.drawable.tv_focus_selector
         )
-        btnBrowserToggleUa.text = "Görünüm: ${if (cfg.desktopUserAgent) "Masaüstü (PC)" else "Mobil TV"}"
+        btnBrowserToggleUa.text = "Kimlik: ${if (cfg.desktopUserAgent) "Masaüstü (UA)" else "Orijinal WebView"}"
         btnBrowserCycleZoom.text = "Sayfa Boyutu: %${cfg.browserZoomPercent}"
         btnBrowserCycleCursor.text = "İmleç Hızı: $speedLabel"
         btnBrowserToggleNavMode.text = "🎮 Kumanda Modu: $navLabel (Basılı OK: Değiş)"

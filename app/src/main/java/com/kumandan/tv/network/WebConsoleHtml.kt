@@ -84,7 +84,7 @@ object WebConsoleHtml {
       <label class="muted"><input type="checkbox" id="liveTvChk" onchange="saveFlags()"> Canlı TV (tvx) Kalıcı Engel</label>
       <label class="muted"><input type="checkbox" id="adBlockChk" onchange="saveFlags()"> Reklam Engelleyici</label>
       <label class="muted"><input type="checkbox" id="redirectChk" onchange="saveFlags()"> Yönlendirme Koruması</label>
-      <label class="muted"><input type="checkbox" id="desktopUaChk" onchange="saveFlags()"> Masaüstü Görünümü</label>
+      <label class="muted"><input type="checkbox" id="desktopUaChk" onchange="saveFlags()"> Masaüstü Görünümü (Bazı sitelerde Cloudflare engelleyebilir)</label>
     </div>
     <div class="row" style="margin-bottom:10px;">
       <select id="zoomSelect" onchange="saveFlags()">
@@ -336,7 +336,7 @@ async function refreshAll() {
     document.getElementById('liveTvChk').checked = !!st.config.alwaysBlockLiveTv;
     document.getElementById('adBlockChk').checked = st.config.adBlockEnabled !== false;
     document.getElementById('redirectChk').checked = st.config.strictRedirectGuard !== false;
-    document.getElementById('desktopUaChk').checked = st.config.desktopUserAgent !== false;
+    document.getElementById('desktopUaChk').checked = !!st.config.desktopUserAgent;
 
     var zoomSel = document.getElementById('zoomSelect');
     if (document.activeElement !== zoomSel) zoomSel.value = String(st.config.browserZoomPercent || 100);

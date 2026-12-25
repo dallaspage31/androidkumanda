@@ -78,7 +78,21 @@ object StreamSniffer {
         "trailer",
         "sample.",
         "sprite",
-        "storyboard"
+        "storyboard",
+        "reklam",
+        "sponsor",
+        "promo",
+        "bonus",
+        "bahis",
+        "casino",
+        "outstream",
+        "instream",
+        "advideo",
+        "ad_video",
+        "video_ad",
+        "postroll",
+        "commercial",
+        "autoplay_preview"
     )
 
     private val KNOWN_PLAYER_HOST_TOKENS = listOf(
@@ -299,6 +313,18 @@ object StreamSniffer {
             score = scoreStream(safeUrl, kind, headers),
             hostLabel = hostLabel
         )
+    }
+
+    /**
+     * Prevents short ad/sponsor/promo MP4 clips on arbitrary domains from automatically
+     * hijacking playback. Generic MP4s remain manually launchable via the toolbar button.
+     */
+    fun shouldAutoOpenStream(stream: CapturedStream): Boolean {
+        if (stream.kind == StreamKind.HLS || stream.kind == StreamKind.DASH) {
+            return true
+        }
+        val host = AdBlockEngine.extractHost(stream.url).orEmpty()
+        return KNOWN_PLAYER_HOST_TOKENS.any { host.contains(it) }
     }
 
     fun formatTimeMs(ms: Long): String {

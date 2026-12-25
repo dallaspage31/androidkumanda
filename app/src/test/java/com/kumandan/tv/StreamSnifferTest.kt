@@ -56,7 +56,33 @@ class StreamSnifferTest {
         assertNull(StreamSniffer.isPlayableStreamUrl("https://doubleclick.net/vast/preroll.mp4"))
         assertNull(StreamSniffer.isPlayableStreamUrl("https://site.com/trailer/fragman.mp4"))
         assertNull(StreamSniffer.isPlayableStreamUrl("https://site.com/assets/hover-preview.mp4"))
+        assertNull(StreamSniffer.isPlayableStreamUrl("https://cdn.other.net/media/reklam_720p.mp4"))
+        assertNull(StreamSniffer.isPlayableStreamUrl("https://cdn.other.net/media/sponsor_intro.mp4"))
         assertNull(StreamSniffer.isPlayableStreamUrl("https://casibom100.com/video/master.m3u8"))
+
+        val genericMp4 = StreamSniffer.evaluateRequest(
+            "https://unknown-cdn.example/clip/movie.mp4",
+            emptyMap(),
+            "https://site.example/watch",
+            "Mozilla/5.0"
+        )!!
+        assertFalse("Unknown-host generic MP4 must not auto-open", StreamSniffer.shouldAutoOpenStream(genericMp4))
+
+        val knownMp4 = StreamSniffer.evaluateRequest(
+            "https://fastplay.mom/files/movie.mp4",
+            emptyMap(),
+            "https://www.hdfilmcehennemi.nl/film/a",
+            "Mozilla/5.0"
+        )!!
+        assertTrue(StreamSniffer.shouldAutoOpenStream(knownMp4))
+
+        val hls = StreamSniffer.evaluateRequest(
+            "https://cdn.random.example/hls/master.m3u8",
+            emptyMap(),
+            "https://site.example/watch",
+            "Mozilla/5.0"
+        )!!
+        assertTrue(StreamSniffer.shouldAutoOpenStream(hls))
     }
 
     @Test
