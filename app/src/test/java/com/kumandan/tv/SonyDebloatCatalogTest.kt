@@ -51,4 +51,33 @@ class SonyDebloatCatalogTest {
             assertTrue("isSafeToDisable should return true for ${entry.packageName}", SonyDebloatCatalog.isSafeToDisable(entry.packageName))
         }
     }
+
+    @Test
+    fun webAndGoogleCompatEntriesAreExcludedFromSafeDebloatButIncludedInRestorable() {
+        val safePackages = SonyDebloatCatalog.SAFE_DEBLOAT_ENTRIES.map { it.packageName }.toSet()
+        val compatPackages = SonyDebloatCatalog.WEB_AND_GOOGLE_COMPAT_ENTRIES.map { it.packageName }.toSet()
+        val restorable = SonyDebloatCatalog.allKnownRestorablePackages(AppConfig.STOCK_LAUNCHER_PACKAGES).toSet()
+
+        assertTrue("WEB_AND_GOOGLE_COMPAT_ENTRIES must not be empty", compatPackages.isNotEmpty())
+        for (pkg in compatPackages) {
+            assertFalse("Compat package $pkg must not be in SAFE_DEBLOAT_ENTRIES", pkg in safePackages)
+            assertTrue("Compat package $pkg must remain restorable", pkg in restorable)
+        }
+
+        // Core browser, certificate, and Google services must remain strictly protected
+        assertFalse(SonyDebloatCatalog.isSafeToDisable("com.android.chrome"))
+        assertFalse(SonyDebloatCatalog.isSafeToDisable("com.google.android.gsf"))
+        assertFalse(SonyDebloatCatalog.isSafeToDisable("com.google.android.ext.services"))
+        assertFalse(SonyDebloatCatalog.isSafeToDisable("com.android.certinstaller"))
+        assertFalse(SonyDebloatCatalog.isSafeToDisable("com.android.keychain"))
+        assertFalse(SonyDebloatCatalog.isSafeToDisable("com.android.captiveportallogin"))
+
+        assertTrue(
+            SonyDebloatCatalog.friendlyLabelFor("com.vewd.core.integration.dia")
+                .contains("Vewd Core")
+        )
+        assertTrue(
+            SonyDebloatCatalog.friendlyLabelFor("com.unknown.pkg") == "com.unknown.pkg"
+        )
+    }
 }

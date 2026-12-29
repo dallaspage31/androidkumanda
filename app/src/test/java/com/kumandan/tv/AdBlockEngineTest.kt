@@ -234,4 +234,57 @@ class AdBlockEngineTest {
         assertFalse("Must not poll continuously with setInterval", cosmeticJs.contains("setInterval"))
         assertTrue("Must skip scanning when document.fullscreenElement is active", cosmeticJs.contains("fullscreenElement"))
     }
+
+    @Test
+    fun blocksCloakedSameDomainAdPopupsAndRedirectsWithoutFalsePositivesOnMovieSlugs() {
+        val current = "https://www.hdfilmcehennemi.nl/film/dexter-resurrection/"
+
+        // Cloaked affiliate/betting redirect endpoints on same domain
+        assertTrue(AdBlockEngine.isCloakedAdRedirectPath("https://www.hdfilmcehennemi.nl/git/bet123"))
+        assertTrue(AdBlockEngine.isCloakedAdRedirectPath("https://www.dizibox.live/go/sponsor1"))
+        assertTrue(AdBlockEngine.isCloakedAdRedirectPath("https://www.dizimag.you/out.php?id=99"))
+        assertTrue(AdBlockEngine.isCloakedAdRedirectPath("https://www.hdfilmcehennemi.nl/reklam/ust-banner"))
+        assertTrue(AdBlockEngine.isCloakedAdRedirectPath("https://www.hdfilmcehennemi.nl/sponsor/promo"))
+
+        // Popup/redirect to same-domain cloaked ad path must be blocked
+        assertTrue(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://www.hdfilmcehennemi.nl/git/bet123",
+                currentPageUrl = current,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = false,
+                isPopup = true
+            )
+        )
+        assertTrue(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://www.hdfilmcehennemi.nl/out.php?id=5",
+                currentPageUrl = current,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = true,
+                isPopup = false
+            )
+        )
+
+        // Legitimate movie/series slugs containing similar substrings must NEVER match
+        assertFalse(AdBlockEngine.isCloakedAdRedirectPath("https://www.hdfilmcehennemi.nl/film/goodfellas-izle/"))
+        assertFalse(AdBlockEngine.isCloakedAdRedirectPath("https://www.hdfilmcehennemi.nl/dizi/outlander/sezon-1/bolum-1/"))
+        assertFalse(AdBlockEngine.isCloakedAdRedirectPath("https://www.hdfilmcehennemi.nl/film/gone-girl/"))
+        assertFalse(AdBlockEngine.isCloakedAdRedirectPath("https://www.hdfilmcehennemi.nl/dizi/clickbait/"))
+        assertFalse(
+            AdBlockEngine.shouldBlockNavigation(
+                targetUrl = "https://www.hdfilmcehennemi.nl/dizi/outlander/sezon-1/bolum-2/",
+                currentPageUrl = current,
+                adBlockEnabled = true,
+                strictRedirectGuard = true,
+                isUserGesture = true,
+                isRedirect = false,
+                isPopup = true
+            )
+        )
+    }
 }

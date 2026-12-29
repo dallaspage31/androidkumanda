@@ -133,11 +133,11 @@ class TvBoosterManager(
                 }
             }
 
-            onProgress("Animasyonlar kapatılıyor ve önbellekler sıkıştırılıyor...")
+            onProgress("Animasyonlar hızlandırılıyor ve önbellekler sıkıştırılıyor...")
             session.exec(
                 "settings put global window_animation_scale 0.0; " +
                     "settings put global transition_animation_scale 0.0; " +
-                    "settings put global animator_duration_scale 0.0"
+                    "settings put global animator_duration_scale 0.5"
             )
             session.exec("pm trim-caches 4G")
             session.exec("pm grant ${context.packageName} android.permission.WRITE_SECURE_SETTINGS")
@@ -273,6 +273,110 @@ class TvBoosterManager(
         }
     }
 
+    suspend fun repairWebAndGoogleCompat(
+        onWaitingForAuth: () -> Unit,
+        onProgress: (String) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        onProgress("Tarayıcı, WebView ve Google uyumluluk paketleri kontrol ediliyor...")
+        val crypto = AdbCrypto.loadOrCreate(cryptoDir)
+        LocalAdbClient.runSession(
+            hosts = candidateHosts(),
+            port = 5555,
+            crypto = crypto,
+            onWaitingForTvAuthPrompt = onWaitingForAuth
+        ) { session ->
+            val disabledBefore = parsePackageList(session.exec("pm list packages -d"))
+            val compatPackages = SonyDebloatCatalog.WEB_AND_GOOGLE_COMPAT_ENTRIES.map { it.packageName }
+            val coreWebGooglePackages = listOf(
+                "com.android.chrome",
+                "com.google.android.webview",
+                "com.android.webview",
+                "com.google.android.gms",
+                "com.google.android.gsf",
+                "com.google.android.ext.services",
+                "com.android.certinstaller",
+                "com.android.keychain",
+                "com.android.captiveportallogin"
+            )
+            val targets = (compatPackages + coreWebGooglePackages).distinct()
+            val restoredList = mutableListOf<String>()
+            var alreadyActive = 0
+
+            for (pkg in targets) {
+                val wasDisabled = pkg in disabledBefore
+                // Also run install-existing on compatPackages in case an older run used pm uninstall -k --user 0
+                if (!wasDisabled && pkg !in compatPackages) {
+                    alreadyActive++
+                    continue
+                }
+                onProgress("Kontrol ediliyor: ${SonyDebloatCatalog.friendlyLabelFor(pkg)}...")
+                val out = session.exec("cmd package install-existing $pkg 2>/dev/null; pm enable $pkg").trim()
+                if (wasDisabled &&
+                    (out.contains("enabled", ignoreCase = true) || out.contains("installed", ignoreCase = true))
+                ) {
+                    restoredList.add("✓ ${SonyDebloatCatalog.friendlyLabelFor(pkg)}")
+                } else if (out.contains("installed for user", ignoreCase = true)) {
+                    restoredList.add("✓ ${SonyDebloatCatalog.friendlyLabelFor(pkg)}")
+                } else {
+                    alreadyActive++
+                }
+            }
+
+            onProgress("Animatör ölçeği web uyumlu (0.5x) olarak ayarlanıyor...")
+            session.exec("settings put global animator_duration_scale 0.5")
+
+            logger.log(
+                "SYS",
+                "Tarayıcı & Google uyumu onarıldı: ${restoredList.size} paket geri açıldı, animator_duration_scale=0.5"
+            )
+
+            buildString {
+                append("🔧 Tarayıcı & Google Uyumu Onarıldı!\n")
+                append("Geri açılan paket sayısı: ${restoredList.size} · Zaten aktif/sistemde yok: $alreadyActive\n")
+                append("Animatör süresi: 0.5x (Cloudflare/web çarkları için uyumlu)\n")
+                append("Uyutulan Sony çöpleri (Samba, Demo, Promosyonlar vb.) kapalı kalmaya devam ediyor.\n")
+                if (restoredList.isNotEmpty()) {
+                    append("\nGeri açılan paketler:\n")
+                    append(restoredList.joinToString("\n"))
+                    append("\n")
+                }
+                append("\n💡 Öneri: TV Ayarlar → Tarih ve Saat → 'Otomatik tarih ve saat' AÇIK olsun; ")
+                append("Play Store'da 'Google Chrome' güncellemesi varsa yükleyin.")
+            }
+        }
+    }
+
+    suspend fun reEnableRawPackages(
+        packages: List<String>,
+        onWaitingForAuth: () -> Unit,
+        onProgress: (String) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val validList = packages
+            .map { it.trim() }
+            .filter { SAFE_PKG_REGEX.matches(it) }
+            .distinct()
+        if (validList.isEmpty()) {
+            return@withContext Result.success("Geri açılacak paket seçilmedi.")
+        }
+        onProgress("Seçili ${validList.size} paket geri açılıyor...")
+        val crypto = AdbCrypto.loadOrCreate(cryptoDir)
+        LocalAdbClient.runSession(
+            hosts = candidateHosts(),
+            port = 5555,
+            crypto = crypto,
+            onWaitingForTvAuthPrompt = onWaitingForAuth
+        ) { session ->
+            val results = mutableListOf<String>()
+            for (pkg in validList) {
+                onProgress("Açılıyor: $pkg...")
+                val out = session.exec("cmd package install-existing $pkg 2>/dev/null; pm enable $pkg").trim()
+                results.add("✓ $pkg -> ${out.lineSequence().lastOrNull()?.ifBlank { "ok" } ?: "ok"}")
+            }
+            logger.log("SYS", "Manuel paket geri açma: ${validList.joinToString()}")
+            "♻️ Seçilen paketler geri açıldı (${validList.size}):\n" + results.joinToString("\n")
+        }
+    }
+
     suspend fun getDisabledPackagesSet(
         onWaitingForAuth: () -> Unit
     ): Result<Set<String>> = withContext(Dispatchers.IO) {
@@ -288,6 +392,8 @@ class TvBoosterManager(
     }
 
     companion object {
+        private val SAFE_PKG_REGEX = Regex("^[a-zA-Z0-9._-]+$")
+
         fun parsePackageList(rawOutput: String): Set<String> {
             return rawOutput.lineSequence()
                 .map { it.trim() }

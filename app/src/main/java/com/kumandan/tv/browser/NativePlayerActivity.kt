@@ -533,12 +533,14 @@ class NativePlayerActivity : AppCompatActivity() {
                         loadingOverlay.visibility = View.GONE
                         lastKnownPositionMs = 0L
                         persistProgress()
-                        if (nextEpisodeUrl.isNotBlank()) {
-                            showHud("Bölüm bitti · Sonraki bölüm hazır")
+                        val hasNext = nextEpisodeUrl.isNotBlank()
+                        if (hasNext) {
+                            showHud("Bölüm bitti · Sonraki bölüm için OK'a basın")
                         } else {
                             showHud("Bölüm tamamlandı")
                         }
-                        setOsdVisible(true)
+                        setOsdVisible(true, focusNextEp = hasNext)
+                        handler.removeCallbacks(hideOsdRunnable)
                         updateNextEpisodePromptVisibility()
                         updatePlayPauseButton()
                     }
@@ -788,7 +790,7 @@ class NativePlayerActivity : AppCompatActivity() {
         handler.postDelayed(commitSeekRunnable, 380L)
     }
 
-    private fun setOsdVisible(visible: Boolean) {
+    private fun setOsdVisible(visible: Boolean, focusNextEp: Boolean = false) {
         osdVisible = visible
         osdContainer.visibility = if (visible) View.VISIBLE else View.GONE
         updateNextEpisodePromptVisibility()
@@ -796,7 +798,11 @@ class NativePlayerActivity : AppCompatActivity() {
         if (visible) {
             updatePlayPauseButton()
             updateProgressUi()
-            btnPlayPause.requestFocus()
+            if (focusNextEp && btnNextEp.visibility == View.VISIBLE) {
+                btnNextEp.requestFocus()
+            } else {
+                btnPlayPause.requestFocus()
+            }
             resetOsdAutoHide()
         }
     }
@@ -1105,6 +1111,10 @@ class NativePlayerActivity : AppCompatActivity() {
                 KeyEvent.KEYCODE_MEDIA_PAUSE -> {
                     player?.pause()
                     showHud("⏸ Duraklatıldı")
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_STOP -> {
+                    finishWithSavedProgress()
                     return true
                 }
                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {

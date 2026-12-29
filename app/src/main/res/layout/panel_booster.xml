@@ -83,7 +83,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="10dp"
                 android:layout_weight="1.2"
-                android:text="🚀 Tek Tuş Hızlandır (~40 Çöpü Uyut)" />
+                android:text="🚀 Tek Tuş Hızlandır (Güvenli Debloat)" />
 
             <Button
                 android:id="@+id/btnBoosterRestoreAll"
@@ -117,6 +117,31 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="🎮 PartnerKey / Amazon / Uygulama Uyut" />
+        </LinearLayout>
+
+        <!-- Button Row 4 -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBoosterRepairCompat"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:text="🔧 Tarayıcı &amp; Google Uyumunu Onar" />
+
+            <Button
+                android:id="@+id/btnBoosterInspectDisabled"
+                style="@style/KumandanButton"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="📋 Uyutulan Paketleri Gör &amp; Aç" />
         </LinearLayout>
 
         <!-- Output Card -->

@@ -9,8 +9,8 @@ data class DebloatEntry(
 object SonyDebloatCatalog {
 
     /**
-     * Critical system, HDMI, panel, display, WebView, Play Services and Kumandan itself.
-     * These packages must NEVER be disabled under any circumstance.
+     * Critical system, HDMI, panel, display, WebView/Chrome, certificates, Play Services,
+     * and Kumandan itself. These packages must NEVER be disabled under any circumstance.
      */
     val CRITICAL_PROTECTED_PACKAGES: Set<String> = setOf(
         "com.kumandan.tv",
@@ -25,9 +25,15 @@ object SonyDebloatCatalog {
         "com.sony.dtv.braviasyncsetting",
         "android",
         "com.android.systemui",
+        "com.android.chrome",
         "com.google.android.webview",
         "com.android.webview",
         "com.google.android.gms",
+        "com.google.android.gsf",
+        "com.google.android.ext.services",
+        "com.android.certinstaller",
+        "com.android.keychain",
+        "com.android.captiveportallogin",
         "com.android.vending",
         "com.google.android.leanback.ime",
         "com.google.android.inputmethod.latin"
@@ -38,6 +44,11 @@ object SonyDebloatCatalog {
         return trimmed.isNotEmpty() && trimmed !in CRITICAL_PROTECTED_PACKAGES
     }
 
+    /**
+     * Pure Sony/Google bloatware, telemetry, promo cards, store demos, and obsolete services.
+     * Excludes Google sync/feedback/providers and Sony web runtimes so browsers and Play Services
+     * never suffer background retry loops or unexpected compatibility regressions.
+     */
     val SAFE_DEBLOAT_ENTRIES: List<DebloatEntry> = listOf(
         DebloatEntry("tv.samba.ssm", "Samba Interactive TV (ACR)", "Ekran izleme telemetrisi ve RAM tüketimi"),
         DebloatEntry("com.google.android.backdrop", "Google Ekran Koruyucu", "Boşta ~70 MB RAM tüketen arka plan slaytı"),
@@ -67,19 +78,27 @@ object SonyDebloatCatalog {
         DebloatEntry("com.sony.dtv.b2b.noderuntime.normal", "Sony B2B Node Runtime", "B2B HTML5 çalışma zamanı"),
         DebloatEntry("com.sony.dtv.osat.music", "Sony Müzik (OSAT)", "Eski Sony müzik uygulaması"),
         DebloatEntry("com.sony.dtv.smartmediaapp", "Sony Medya Oynatıcı (Eski)", "KULLANILMIYORSA arka planda tarama yapar"),
-        DebloatEntry("com.vewd.core.integration.dia", "Vewd Core Entegrasyonu", "Eski Opera/Vewd TV web bileşeni"),
-        DebloatEntry("com.sony.dtv.browser.webappruntime", "Sony WebApp Runtime", "Sony dahili web bileşeni"),
-        DebloatEntry("com.sony.dtv.browser.ceb", "Sony CEB Tarayıcı", "Eski dahili tarayıcı"),
         DebloatEntry("com.google.android.play.games", "Google Play Oyunlar", "TV oyun profili arka plan servisi"),
         DebloatEntry("com.google.android.videos", "Google Play Filmler", "Eski film vitrini ve bildirimleri"),
         DebloatEntry("com.google.android.music", "Google Play Müzik", "Artık kapalı olan Google Müzik"),
-        DebloatEntry("com.google.android.feedback", "Google Geri Bildirim", "Hata geri bildirim servisi"),
-        DebloatEntry("com.google.android.tv.bugreportsender", "Android TV Hata Gönderici", "Arka plan rapor servisi"),
-        DebloatEntry("com.android.printspooler", "Yazdırma Biriktiricisi", "TV'de gereksiz yazıcı servisi"),
-        DebloatEntry("com.android.providers.calendar", "Takvim Depolaması", "TV'de gereksiz takvim sağlayıcı"),
-        DebloatEntry("com.google.android.syncadapters.calendar", "Google Takvim Eşitleme", "Arka plan senkronizasyon servisi"),
-        DebloatEntry("com.android.providers.contacts", "Kişiler Depolaması", "TV'de gereksiz kişi sağlayıcı"),
-        DebloatEntry("com.google.android.syncadapters.contacts", "Google Kişiler Eşitleme", "Arka plan senkronizasyon servisi")
+        DebloatEntry("com.android.printspooler", "Yazdırma Biriktiricisi", "TV'de gereksiz yazıcı servisi")
+    )
+
+    /**
+     * Packages previously included in older debloat runs that provide almost zero RAM gain
+     * but can cause Play Services retry loops or interfere with Sony/Google web components.
+     * Kept here so 1-click "Tarayıcı & Google Uyumunu Onar" and full restore re-enable them cleanly.
+     */
+    val WEB_AND_GOOGLE_COMPAT_ENTRIES: List<DebloatEntry> = listOf(
+        DebloatEntry("com.vewd.core.integration.dia", "Vewd Core Entegrasyonu", "Sony dahili tarayıcı çekirdeği"),
+        DebloatEntry("com.sony.dtv.browser.webappruntime", "Sony WebApp Runtime", "Sony dahili web çalışma zamanı"),
+        DebloatEntry("com.sony.dtv.browser.ceb", "Sony CEB Tarayıcı", "Sony dahili tarayıcı bileşeni"),
+        DebloatEntry("com.google.android.feedback", "Google Geri Bildirim", "Google Play Services yardımcı bileşeni"),
+        DebloatEntry("com.google.android.tv.bugreportsender", "Android TV Hata Gönderici", "Google sistem rapor bileşeni"),
+        DebloatEntry("com.android.providers.calendar", "Takvim Depolaması", "AOSP sistem içerik sağlayıcı"),
+        DebloatEntry("com.google.android.syncadapters.calendar", "Google Takvim Eşitleme", "Google hesap eşitleme bağdaştırıcısı"),
+        DebloatEntry("com.android.providers.contacts", "Kişiler Depolaması", "AOSP sistem içerik sağlayıcı"),
+        DebloatEntry("com.google.android.syncadapters.contacts", "Google Kişiler Eşitleme", "Google hesap eşitleme bağdaştırıcısı")
     )
 
     val PARTNER_KEY_ENTRIES: List<DebloatEntry> = listOf(
@@ -96,8 +115,19 @@ object SonyDebloatCatalog {
         DebloatEntry("com.plexapp.android", "Plex", "Önyüklü medya istemcisi")
     )
 
+    private val ALL_KNOWN_BY_PKG: Map<String, DebloatEntry> by lazy {
+        (SAFE_DEBLOAT_ENTRIES + WEB_AND_GOOGLE_COMPAT_ENTRIES + PARTNER_KEY_ENTRIES + OPTIONAL_HEAVY_STREAMING_PACKAGES)
+            .associateBy { it.packageName }
+    }
+
+    fun friendlyLabelFor(packageName: String): String {
+        val entry = ALL_KNOWN_BY_PKG[packageName]
+        return if (entry != null) "${entry.label} ($packageName)" else packageName
+    }
+
     fun allKnownRestorablePackages(stockLaunchers: List<String>): List<String> {
         return (SAFE_DEBLOAT_ENTRIES.map { it.packageName } +
+            WEB_AND_GOOGLE_COMPAT_ENTRIES.map { it.packageName } +
             PARTNER_KEY_ENTRIES.map { it.packageName } +
             OPTIONAL_HEAVY_STREAMING_PACKAGES.map { it.packageName } +
             stockLaunchers)

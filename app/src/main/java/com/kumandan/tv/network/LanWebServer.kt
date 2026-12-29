@@ -699,28 +699,51 @@ class LanWebServer(
         private const val MAX_APK_BYTES = 100L * 1024L * 1024L
         private const val MAX_CONCURRENT_CLIENTS = 12
 
-        fun getLocalIpAddress(): String? {
-            return try {
-                val ifaces = NetworkInterface.getNetworkInterfaces() ?: return null
-                var fallback: String? = null
-                for (iface in ifaces) {
-                    if (!iface.isUp || iface.isLoopback) continue
-                    val addrs = iface.inetAddresses
-                    while (addrs.hasMoreElements()) {
-                        val addr = addrs.nextElement()
-                        if (addr is Inet4Address && !addr.isLoopbackAddress) {
-                            val host = addr.hostAddress ?: continue
-                            if (iface.name.startsWith("eth") || iface.name.startsWith("wlan")) {
-                                return host
+        private const val IP_CACHE_TTL_MS = 10_000L
+
+        @Volatile
+        private var cachedIp: String? = null
+
+        @Volatile
+        private var cachedIpAtMs: Long = 0L
+
+        fun getLocalIpAddress(forceRefresh: Boolean = false): String? {
+            val now = System.currentTimeMillis()
+            val prev = cachedIp
+            if (!forceRefresh && prev != null && (now - cachedIpAtMs) in 0L..IP_CACHE_TTL_MS) {
+                return prev
+            }
+            val resolved = try {
+                val ifaces = NetworkInterface.getNetworkInterfaces()
+                if (ifaces == null) {
+                    null
+                } else {
+                    var preferred: String? = null
+                    var fallback: String? = null
+                    for (iface in ifaces) {
+                        if (!iface.isUp || iface.isLoopback) continue
+                        val addrs = iface.inetAddresses
+                        while (addrs.hasMoreElements()) {
+                            val addr = addrs.nextElement()
+                            if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                                val host = addr.hostAddress ?: continue
+                                if (iface.name.startsWith("eth") || iface.name.startsWith("wlan")) {
+                                    preferred = host
+                                    break
+                                }
+                                if (fallback == null) fallback = host
                             }
-                            if (fallback == null) fallback = host
                         }
+                        if (preferred != null) break
                     }
+                    preferred ?: fallback
                 }
-                fallback
             } catch (_: Throwable) {
                 null
             }
+            cachedIp = resolved
+            cachedIpAtMs = now
+            return resolved
         }
     }
 }

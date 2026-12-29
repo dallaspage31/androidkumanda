@@ -422,13 +422,68 @@ object AdBlockEngine {
         return adBlockEnabled && isAdOrBettingDomain(targetHost)
     }
 
+    private val CLOAKED_AD_PATH_PREFIXES = listOf(
+        "/go/",
+        "/git/",
+        "/out/",
+        "/reklam/",
+        "/reklam-",
+        "/sponsor/",
+        "/aff/",
+        "/affiliate/",
+        "/click/",
+        "/clk/",
+        "/trk/",
+        "/track/",
+        "/redirect/",
+        "/redir/",
+        "/visit/",
+        "/promo/"
+    )
+
+    private val CLOAKED_AD_EXACT_PATHS = setOf(
+        "/go",
+        "/git",
+        "/out",
+        "/reklam",
+        "/sponsor",
+        "/redirect.php",
+        "/out.php",
+        "/git.php",
+        "/go.php",
+        "/click.php",
+        "/reklam.php"
+    )
+
+    /**
+     * Detects same-domain cloaked affiliate/betting redirect endpoints common on streaming sites
+     * (e.g. /git/123, /go/bonus, /out.php?id=5, /reklam/banner) without matching movie/series slugs
+     * such as /film/goodfellas or /dizi/outlander.
+     */
+    fun isCloakedAdRedirectPath(url: String): Boolean {
+        val lower = url.trim().lowercase(Locale.US)
+        val afterScheme = lower.substringAfter("://", "")
+        if (afterScheme.isEmpty()) return false
+        val slashIdx = afterScheme.indexOf('/')
+        if (slashIdx < 0) return false
+        val path = afterScheme.substring(slashIdx)
+            .substringBefore('?')
+            .substringBefore('#')
+        if (path.isEmpty() || path == "/") return false
+        if (path in CLOAKED_AD_EXACT_PATHS) return true
+        if (CLOAKED_AD_PATH_PREFIXES.any { path.startsWith(it) }) return true
+        val lastSeg = path.substringAfterLast('/')
+        return lastSeg in setOf("redirect.php", "out.php", "git.php", "go.php", "click.php", "reklam.php")
+    }
+
     fun shouldBlockNavigation(
         targetUrl: String,
         currentPageUrl: String?,
         adBlockEnabled: Boolean,
         strictRedirectGuard: Boolean,
         isUserGesture: Boolean = true,
-        isRedirect: Boolean = false
+        isRedirect: Boolean = false,
+        isPopup: Boolean = false
     ): Boolean {
         val lower = targetUrl.trim().lowercase(Locale.US)
         if (lower == "about:blank" || lower == "about:srcdoc") return false
@@ -442,6 +497,9 @@ object AdBlockEngine {
 
         val targetHost = extractHost(lower) ?: return true
         if (adBlockEnabled && isAdOrBettingDomain(targetHost)) {
+            return true
+        }
+        if (adBlockEnabled && (isPopup || isRedirect || !isUserGesture) && isCloakedAdRedirectPath(lower)) {
             return true
         }
 

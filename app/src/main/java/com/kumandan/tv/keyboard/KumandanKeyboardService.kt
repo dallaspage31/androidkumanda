@@ -58,6 +58,10 @@ class KumandanKeyboardService : InputMethodService() {
     private var topIndex: Int = 0
     private var gridRow: Int = 0
     private var gridCol: Int = 0
+    private var prevActiveZone: Int = -1
+    private var prevTopIndex: Int = -1
+    private var prevGridRow: Int = -1
+    private var prevGridCol: Int = -1
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var isListening: Boolean = false
@@ -294,6 +298,15 @@ class KumandanKeyboardService : InputMethodService() {
         )
 
         topIndex = topIndex.coerceIn(0, (topButtons.size - 1).coerceAtLeast(0))
+        for (i in topButtons.indices) {
+            topButtons[i].setOnClickListener {
+                activeZone = 0
+                topIndex = i
+                refreshFocusVisuals()
+                topActions.getOrNull(i)?.invoke()
+            }
+        }
+        prevActiveZone = -1
     }
 
     private fun rebuildGridRows() {
@@ -349,6 +362,7 @@ class KumandanKeyboardService : InputMethodService() {
         gridRow = gridRow.coerceIn(0, (currentRows.size - 1).coerceAtLeast(0))
         val rowLen = currentRows.getOrNull(gridRow)?.size ?: 1
         gridCol = gridCol.coerceIn(0, (rowLen - 1).coerceAtLeast(0))
+        prevActiveZone = -1
     }
 
     private fun makeKeyTextView(label: String, textSizeSp: Float, bold: Boolean): TextView {
@@ -364,48 +378,64 @@ class KumandanKeyboardService : InputMethodService() {
         }
     }
 
-    private fun refreshFocusVisuals() {
-        val density = resources.displayMetrics.density.coerceAtLeast(1f)
-        for (i in topButtons.indices) {
-            val focused = (activeZone == 0 && topIndex == i)
-            val isMic = (i == 0)
-            val bgColor = when {
-                isMic && isListening -> Color.parseColor("#DC2626")
-                focused -> Color.parseColor("#0284C7")
-                isMic -> Color.parseColor("#0F766E")
-                else -> Color.parseColor("#1E293B")
-            }
-            topButtons[i].background = keyDrawable(bgColor, focused, density)
-            topButtons[i].setTextColor(if (focused) Color.WHITE else Color.parseColor("#E2E8F0"))
-            topButtons[i].setOnClickListener {
-                activeZone = 0
-                topIndex = i
-                refreshFocusVisuals()
-                topActions.getOrNull(i)?.invoke()
-            }
+    private fun styleTopButton(i: Int, focused: Boolean, density: Float) {
+        val btn = topButtons.getOrNull(i) ?: return
+        val isMic = (i == 0)
+        val bgColor = when {
+            isMic && isListening -> Color.parseColor("#DC2626")
+            focused -> Color.parseColor("#0284C7")
+            isMic -> Color.parseColor("#0F766E")
+            else -> Color.parseColor("#1E293B")
         }
+        btn.background = keyDrawable(bgColor, focused, density)
+        btn.setTextColor(if (focused) Color.WHITE else Color.parseColor("#E2E8F0"))
+    }
 
-        for (r in keyViews.indices) {
-            val rowList = keyViews[r]
-            val specRow = currentRows.getOrNull(r) ?: continue
-            for (c in rowList.indices) {
-                val tv = rowList[c]
-                val spec = specRow[c]
-                val focused = (activeZone == 1 && gridRow == r && gridCol == c)
-                val baseColor = when (spec.action) {
-                    KeyAction.ENTER_SUBMIT -> Color.parseColor("#059669")
-                    KeyAction.CLEAR -> Color.parseColor("#7F1D1D")
-                    KeyAction.BACKSPACE,
-                    KeyAction.SHIFT,
-                    KeyAction.TOGGLE_SYMBOLS -> Color.parseColor("#334155")
-                    KeyAction.SPACE -> Color.parseColor("#1E293B")
-                    KeyAction.TEXT -> Color.parseColor("#172033")
+    private fun styleGridKey(r: Int, c: Int, focused: Boolean, density: Float) {
+        val tv = keyViews.getOrNull(r)?.getOrNull(c) ?: return
+        val spec = currentRows.getOrNull(r)?.getOrNull(c) ?: return
+        val baseColor = when (spec.action) {
+            KeyAction.ENTER_SUBMIT -> Color.parseColor("#059669")
+            KeyAction.CLEAR -> Color.parseColor("#7F1D1D")
+            KeyAction.BACKSPACE,
+            KeyAction.SHIFT,
+            KeyAction.TOGGLE_SYMBOLS -> Color.parseColor("#334155")
+            KeyAction.SPACE -> Color.parseColor("#1E293B")
+            KeyAction.TEXT -> Color.parseColor("#172033")
+        }
+        val bg = if (focused) Color.parseColor("#0284C7") else baseColor
+        tv.background = keyDrawable(bg, focused, density)
+        tv.setTextColor(if (focused) Color.WHITE else Color.parseColor("#F1F5F9"))
+    }
+
+    private fun refreshFocusVisuals(fullRedraw: Boolean = false) {
+        val density = resources.displayMetrics.density.coerceAtLeast(1f)
+        if (fullRedraw || prevActiveZone == -1) {
+            for (i in topButtons.indices) {
+                styleTopButton(i, activeZone == 0 && topIndex == i, density)
+            }
+            for (r in keyViews.indices) {
+                val rowList = keyViews[r]
+                for (c in rowList.indices) {
+                    styleGridKey(r, c, activeZone == 1 && gridRow == r && gridCol == c, density)
                 }
-                val bg = if (focused) Color.parseColor("#0284C7") else baseColor
-                tv.background = keyDrawable(bg, focused, density)
-                tv.setTextColor(if (focused) Color.WHITE else Color.parseColor("#F1F5F9"))
+            }
+        } else {
+            if (prevActiveZone == 0) {
+                styleTopButton(prevTopIndex, false, density)
+            } else if (prevActiveZone == 1) {
+                styleGridKey(prevGridRow, prevGridCol, false, density)
+            }
+            if (activeZone == 0) {
+                styleTopButton(topIndex, true, density)
+            } else if (activeZone == 1) {
+                styleGridKey(gridRow, gridCol, true, density)
             }
         }
+        prevActiveZone = activeZone
+        prevTopIndex = topIndex
+        prevGridRow = gridRow
+        prevGridCol = gridCol
     }
 
     private fun keyDrawable(fillColor: Int, focused: Boolean, density: Float): GradientDrawable {
@@ -743,7 +773,7 @@ class KumandanKeyboardService : InputMethodService() {
     private fun updateMicUi(status: String) {
         btnMicView?.text = if (isListening) "Dinleniyor..." else "Mikrofon (Sesle Yaz)"
         statusTextView?.text = status
-        refreshFocusVisuals()
+        styleTopButton(0, activeZone == 0 && topIndex == 0, resources.displayMetrics.density.coerceAtLeast(1f))
     }
 
     private fun stopSpeechRecognition() {
@@ -755,7 +785,7 @@ class KumandanKeyboardService : InputMethodService() {
         }
         speechRecognizer = null
         btnMicView?.text = "Mikrofon (Sesle Yaz)"
-        refreshFocusVisuals()
+        styleTopButton(0, activeZone == 0 && topIndex == 0, resources.displayMetrics.density.coerceAtLeast(1f))
     }
 
     private fun launchVoiceCaptureDialogFallback() {

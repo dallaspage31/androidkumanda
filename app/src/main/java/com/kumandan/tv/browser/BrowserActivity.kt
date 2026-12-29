@@ -54,9 +54,12 @@ import com.kumandan.tv.keyboard.KeyboardSetupHelper
 import com.kumandan.tv.keyboard.VoiceCaptureActivity
 import com.kumandan.tv.service.ServiceBridge
 import com.kumandan.tv.ui.BookmarkAdapter
+import com.kumandan.tv.ui.MainActivity
 import com.kumandan.tv.ui.WatchHistoryAdapter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.lang.ref.WeakReference
@@ -159,6 +162,7 @@ class BrowserActivity : AppCompatActivity() {
     private var installedWebViewLabel: String = "Bilinmiyor"
     private var installedWebViewMajor: Int? = null
     private var isTempChallengeCursorActive: Boolean = false
+    private var smartNavBootstrappedForCurrentPage: Boolean = false
     private var activePopupProbe: WebView? = null
     private var popupProbeCleanupRunnable: Runnable? = null
 
@@ -697,8 +701,10 @@ class BrowserActivity : AppCompatActivity() {
                     val lower = targetUrl.trim().lowercase(Locale.US)
                     val isHttp = lower.startsWith("http://") || lower.startsWith("https://")
                     val targetHost = AdBlockEngine.extractHost(targetUrl)
+                    val isAdLike = AdBlockEngine.isAdOrBettingDomain(targetHost) ||
+                        AdBlockEngine.isCloakedAdRedirectPath(targetUrl)
 
-                    if (isHttp && !AdBlockEngine.isAdOrBettingDomain(targetHost)) {
+                    if (isHttp && !isAdLike) {
                         runOnUiThread {
                             showRedirectBanner(targetUrl, targetHost ?: targetUrl, current)
                         }
@@ -717,6 +723,8 @@ class BrowserActivity : AppCompatActivity() {
                 isCssVideoMaximized = false
                 isInPageVideoControlActive = false
                 isCinemaModeActive = false
+                isTempChallengeCursorActive = false
+                smartNavBootstrappedForCurrentPage = false
                 lastMainPageTitle = null
                 if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
                     lastMainPageUrl = url
@@ -746,26 +754,11 @@ class BrowserActivity : AppCompatActivity() {
 
                 val isChallenge = BrowserIdentity.isChallengePageUrlOrTitle(url, pageTitle)
                 if (isChallenge) {
-                    ServiceBridge.logger.log(
-                        "WEB",
-                        "Doğrulama sayfası algılandı (JS enjeksiyonu atlandı): ${StreamSniffer.extractSafeUrlForLog(url)}"
-                    )
-                    if (browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
-                        if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
-                            isTempChallengeCursorActive = true
-                            cursorLayout.cursorEnabled = true
-                            cursorLayout.setCursorByRatio(0.5f, 0.45f)
-                            cursorLayout.requestFocus()
-                        }
-                        showModeHud("🛡️ Doğrulama sayfası · Kutucuk varsa imleçle manuel tıklayın")
-                    }
+                    enterChallengeCursorIfNeeded(url)
                     return
                 }
 
-                if (isTempChallengeCursorActive) {
-                    isTempChallengeCursorActive = false
-                    applyNavModeUi(currentNavMode, resetSmartFocus = true)
-                }
+                exitChallengeCursorIfNeeded()
 
                 if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
                     checkMirrorBookmarkSwitch(url)
@@ -782,6 +775,7 @@ class BrowserActivity : AppCompatActivity() {
                         view.evaluateJavascript(AdBlockEngine.COSMETIC_HIDE_JS, null)
                     }
                     view.evaluateJavascript(AdBlockEngine.WEB_INPUT_BRIDGE_JS, null)
+                    smartNavBootstrappedForCurrentPage = true
                     view.evaluateJavascript(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS, null)
                 }
             }
@@ -812,6 +806,17 @@ class BrowserActivity : AppCompatActivity() {
             override fun onReceivedTitle(view: WebView?, title: String?) {
                 super.onReceivedTitle(view, title)
                 lastMainPageTitle = title
+                val curUrl = view?.url ?: lastMainPageUrl
+                if (BrowserIdentity.isChallengePageUrlOrTitle(curUrl, title)) {
+                    if (!isTempChallengeCursorActive) {
+                        enterChallengeCursorIfNeeded(curUrl)
+                    }
+                } else if (isTempChallengeCursorActive &&
+                    !title.isNullOrBlank() &&
+                    !title.startsWith("http", ignoreCase = true)
+                ) {
+                    exitChallengeCursorIfNeeded()
+                }
             }
 
             override fun onCreateWindow(
@@ -829,6 +834,18 @@ class BrowserActivity : AppCompatActivity() {
                     browserProgressBar.progress = newProgress
                 } else {
                     browserProgressBar.visibility = View.GONE
+                }
+                if (newProgress >= 65 && !smartNavBootstrappedForCurrentPage && view != null) {
+                    val curUrl = view.url ?: lastMainPageUrl
+                    val curTitle = view.title ?: lastMainPageTitle
+                    if (!curUrl.isNullOrBlank() &&
+                        curUrl != "about:blank" &&
+                        curUrl != "about:srcdoc" &&
+                        !BrowserIdentity.isChallengePageUrlOrTitle(curUrl, curTitle)
+                    ) {
+                        smartNavBootstrappedForCurrentPage = true
+                        view.evaluateJavascript(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS, null)
+                    }
                 }
             }
 
@@ -873,6 +890,32 @@ class BrowserActivity : AppCompatActivity() {
         }
     }
 
+    private fun enterChallengeCursorIfNeeded(url: String?) {
+        ServiceBridge.logger.log(
+            "WEB",
+            "Doğrulama sayfası algılandı (JS enjeksiyonu atlandı): ${StreamSniffer.extractSafeUrlForLog(url)}"
+        )
+        if (browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
+            if (currentNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {
+                isTempChallengeCursorActive = true
+                cursorLayout.cursorEnabled = true
+                cursorLayout.setCursorByRatio(0.5f, 0.45f)
+                cursorLayout.requestFocus()
+            }
+            showModeHud(
+                "🛡️ Doğrulama sayfası · Kutucuk varsa imleçle manuel tıklayın",
+                durationMs = 5500L
+            )
+        }
+    }
+
+    private fun exitChallengeCursorIfNeeded() {
+        if (isTempChallengeCursorActive) {
+            isTempChallengeCursorActive = false
+            applyNavModeUi(currentNavMode, resetSmartFocus = true)
+        }
+    }
+
     private fun destroyPopupProbe() {
         popupProbeCleanupRunnable?.let { uiHandler.removeCallbacks(it) }
         popupProbeCleanupRunnable = null
@@ -896,7 +939,8 @@ class BrowserActivity : AppCompatActivity() {
                 adBlockEnabled = cachedAdBlockEnabled,
                 strictRedirectGuard = cachedStrictRedirectGuard,
                 isUserGesture = true,
-                isRedirect = false
+                isRedirect = false,
+                isPopup = true
             )
         ) {
             if (isHttp && !isFinishing && !isDestroyed) {
@@ -910,7 +954,9 @@ class BrowserActivity : AppCompatActivity() {
             "WEB",
             "Popup / yeni sekme engellendi: ${StreamSniffer.extractSafeUrlForLog(targetUrl)}"
         )
-        if (isHttp && !AdBlockEngine.isAdOrBettingDomain(targetHost)) {
+        val isAdLike = AdBlockEngine.isAdOrBettingDomain(targetHost) ||
+            AdBlockEngine.isCloakedAdRedirectPath(targetUrl)
+        if (isHttp && !isAdLike) {
             runOnUiThread {
                 if (!isFinishing && !isDestroyed) {
                     showRedirectBanner(targetUrl, targetHost ?: targetUrl, currentPageUrl)
@@ -1182,11 +1228,11 @@ class BrowserActivity : AppCompatActivity() {
         uiHandler.postDelayed(hideFullscreenHintRunnable, 3500L)
     }
 
-    private fun showModeHud(text: String) {
+    private fun showModeHud(text: String, durationMs: Long = 2600L) {
         browserModeHudBadge.text = text
         browserModeHudBadge.visibility = View.VISIBLE
         uiHandler.removeCallbacks(hideModeHudRunnable)
-        uiHandler.postDelayed(hideModeHudRunnable, 2600L)
+        uiHandler.postDelayed(hideModeHudRunnable, durationMs)
     }
 
     private fun setupRedirectBanner() {
@@ -1682,9 +1728,9 @@ class BrowserActivity : AppCompatActivity() {
         }
         val streamCount = synchronized(capturedStreamsLock) { capturedStreams.size }
         val wvBadge = if (BrowserIdentity.isWebViewOutdated(installedWebViewMajor)) {
-            "ℹ️ WebView Motoru: $installedWebViewLabel ⚠️ Güncelleyin!"
+            "🔍 Robot Doğrulama & WebView Teşhisi ($installedWebViewLabel ⚠️)"
         } else {
-            "ℹ️ WebView Motoru: $installedWebViewLabel"
+            "🔍 Robot Doğrulama & WebView Teşhisi ($installedWebViewLabel)"
         }
         val items = arrayOf(
             wvBadge,
@@ -1707,18 +1753,7 @@ class BrowserActivity : AppCompatActivity() {
             .setTitle("Tarayıcı Araçları")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> {
-                        val advice = if (BrowserIdentity.isWebViewOutdated(installedWebViewMajor)) {
-                            "Bu TV'deki WebView motoru eski görünüyor!\n\nAndroid 9'da WebView'i Google Chrome sağlar. Google Play Store'dan 'Google Chrome' (veya 'Android System WebView') uygulamasını güncellemek Cloudflare doğrulama ve TLS uyumunu büyük ölçüde düzeltir."
-                        } else {
-                            "TV'deki WebView sürümü güncel görünüyor.\n\nCloudflare döngüsü devam ederse:\n1) 'Orijinal WebView (Önerilen)' kimliğinde olduğunuzdan emin olun.\n2) 'Çerez & Önbelleği Temizle' ile bozuk oturum çerezini sıfırlayın.\n3) Doğrulama kutucuğu çıkarsa imleçle manuel tıklayın."
-                        }
-                        AlertDialog.Builder(this)
-                            .setTitle("WebView Motoru Bilgisi")
-                            .setMessage("Aktif motor: $installedWebViewLabel\n\n$advice")
-                            .setPositiveButton("Tamam", null)
-                            .show()
-                    }
+                    0 -> showBrowserDiagnosticsDialog(cfg)
                     1 -> showCapturedStreamsDialog()
                     2 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
@@ -1801,6 +1836,33 @@ class BrowserActivity : AppCompatActivity() {
             }
             .setNegativeButton("Kapat", null)
             .show()
+    }
+
+    private fun showBrowserDiagnosticsDialog(cfg: AppConfig) {
+        Toast.makeText(this, "🔍 TV tarayıcı, saat ve uyumluluk teşhisi yapılıyor...", Toast.LENGTH_SHORT).show()
+        lifecycleScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                BrowserDiagnostics.collectLive(
+                    context = applicationContext,
+                    desktopUaEnabled = cfg.desktopUserAgent,
+                    adBlockEnabled = cfg.adBlockEnabled
+                )
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val builder = AlertDialog.Builder(this@BrowserActivity)
+                .setTitle("🔍 Robot Doğrulama & WebView Teşhisi")
+                .setMessage(report.summaryText)
+                .setPositiveButton("Tamam", null)
+            if (report.needsCompatRepair) {
+                builder.setNeutralButton("🔧 Hızlandır / Onar'ı Aç") { _, _ ->
+                    val intent = Intent(this@BrowserActivity, MainActivity::class.java).apply {
+                        putExtra(MainActivity.EXTRA_INITIAL_TAB, 2)
+                    }
+                    startActivity(intent)
+                }
+            }
+            builder.show()
+        }
     }
 
     private fun setupSpeedDial() {
@@ -1996,6 +2058,7 @@ class BrowserActivity : AppCompatActivity() {
             trimmed.contains('.') && !trimmed.contains(' ') -> "https://$trimmed"
             else -> "https://www.google.com/search?q=" + URLEncoder.encode(trimmed, "UTF-8")
         }
+        isTempChallengeCursorActive = false
         browserUrlEdit.setText(targetUrl)
         hideBanner()
         showSpeedDial(false)
@@ -2003,6 +2066,7 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun loadUrlWithReferer(targetUrl: String, referer: String?) {
+        isTempChallengeCursorActive = false
         browserUrlEdit.setText(targetUrl)
         hideBanner()
         showSpeedDial(false)

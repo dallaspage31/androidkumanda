@@ -106,9 +106,15 @@ class KumandanAccessibilityService : AccessibilityService() {
         val repeatCount = event.repeatCount
 
         if (action == KeyEvent.ACTION_DOWN && repeatCount == 0) {
-            val keyName = KeyEvent.keyCodeToString(keyCode)
-            ServiceBridge.logger.log("KEY", "Basıldı: $keyName (key=$keyCode, scan=$scanCode)")
-            ServiceBridge.recordDetectedKey(keyCode, scanCode, keyName)
+            val isProtectedNav = KeyLearner.isProtectedNavigationKey(keyCode)
+            if (!isProtectedNav) {
+                val keyName = KeyEvent.keyCodeToString(keyCode)
+                ServiceBridge.logger.log("KEY", "Basıldı: $keyName (key=$keyCode, scan=$scanCode)")
+                ServiceBridge.recordDetectedKey(keyCode, scanCode, keyName)
+            } else if (ServiceBridge.isLearningActive()) {
+                val keyName = KeyEvent.keyCodeToString(keyCode)
+                ServiceBridge.logger.log("KEY", "Öğrenme tuşu: $keyName (key=$keyCode, scan=$scanCode)")
+            }
         }
 
         // 0. Emergency 4x EXIT / BACK Reset (always available)

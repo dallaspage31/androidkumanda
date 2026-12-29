@@ -89,6 +89,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnBoosterRestoreAll: Button
     private lateinit var btnBoosterFreezeStockLauncher: Button
     private lateinit var btnBoosterPartnerAndApps: Button
+    private lateinit var btnBoosterRepairCompat: Button
+    private lateinit var btnBoosterInspectDisabled: Button
     private lateinit var boosterOutputText: TextView
     private lateinit var boosterManager: TvBoosterManager
     private var boosterBusy: Boolean = false
@@ -298,6 +300,8 @@ class MainActivity : AppCompatActivity() {
         btnBoosterRestoreAll = findViewById(R.id.btnBoosterRestoreAll)
         btnBoosterFreezeStockLauncher = findViewById(R.id.btnBoosterFreezeStockLauncher)
         btnBoosterPartnerAndApps = findViewById(R.id.btnBoosterPartnerAndApps)
+        btnBoosterRepairCompat = findViewById(R.id.btnBoosterRepairCompat)
+        btnBoosterInspectDisabled = findViewById(R.id.btnBoosterInspectDisabled)
         boosterOutputText = findViewById(R.id.boosterOutputText)
 
         browserPanelSummaryText = findViewById(R.id.browserPanelSummaryText)
@@ -507,6 +511,28 @@ class MainActivity : AppCompatActivity() {
         btnBoosterPartnerAndApps.setOnClickListener {
             openPartnerAndAppsChecklist()
         }
+
+        btnBoosterRepairCompat.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("🔧 Tarayıcı & Google Uyumunu Onar")
+                .setMessage(
+                    "Önceki hızlandırmalarda uyutulmuş olabilecek Sony/Google tarayıcı uyumluluk paketleri " +
+                        "(Vewd/WebApp, Google Feedback, Takvim/Kişiler sağlayıcıları) ile Chrome/WebView/Play Services kontrol edilip geri açılır; " +
+                        "animatör süresi web/Cloudflare uyumu için 0.5x yapılır.\n\n" +
+                        "Uyutulan Sony çöpleri (Samba, Demo, Promosyonlar vb.) kapalı kalmaya devam eder. Başlatılsın mı?"
+                )
+                .setPositiveButton("Evet, Onar") { _, _ ->
+                    runAdbTask("Tarayıcı & Google Uyumu Onarımı") { onWait, onProg ->
+                        boosterManager.repairWebAndGoogleCompat(onWait, onProg)
+                    }
+                }
+                .setNegativeButton("İptal", null)
+                .show()
+        }
+
+        btnBoosterInspectDisabled.setOnClickListener {
+            openDisabledPackagesInspector()
+        }
     }
 
     private fun refreshBoosterPanelStatus() {
@@ -636,6 +662,74 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openDisabledPackagesInspector() {
+        if (boosterBusy) return
+        boosterBusy = true
+        boosterOutputText.text = "⏳ TV'de uyutulmuş paketler taranıyor..."
+
+        lifecycleScope.launch {
+            val disabledRes = boosterManager.getDisabledPackagesSet {
+                runOnUiThread {
+                    boosterOutputText.text = "👀 Ekrandaki 'Hata ayıklamaya izin ver' uyarısına Tamam deyin!"
+                }
+            }
+            boosterBusy = false
+
+            disabledRes.fold(
+                onSuccess = { disabledSet ->
+                    val sorted = disabledSet.sorted()
+                    if (sorted.isEmpty()) {
+                        boosterOutputText.text = "✅ TV'de şu an uyutulmuş (devre dışı) paket görünmüyor."
+                        Toast.makeText(
+                            this@MainActivity,
+                            "TV'de uyutulmuş paket bulunmadı.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        return@fold
+                    }
+
+                    val compatSet = SonyDebloatCatalog.WEB_AND_GOOGLE_COMPAT_ENTRIES
+                        .map { it.packageName }
+                        .toSet() + SonyDebloatCatalog.CRITICAL_PROTECTED_PACKAGES
+                    val labels = sorted.map { pkg ->
+                        val prefix = if (pkg in compatSet) "⚠️ [Önerilen] " else ""
+                        "$prefix${SonyDebloatCatalog.friendlyLabelFor(pkg)}"
+                    }.toTypedArray()
+                    val checked = BooleanArray(sorted.size) { i -> sorted[i] in compatSet }
+                    boosterOutputText.text = "📋 Toplam ${sorted.size} uyutulmuş paket bulundu. Geri açmak istediklerinizi seçin."
+
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("📋 Uyutulan Paketler (${sorted.size}) — Açılacakları Seç")
+                        .setMultiChoiceItems(labels, checked) { _, idx, isChecked ->
+                            checked[idx] = isChecked
+                        }
+                        .setPositiveButton("♻️ Seçilileri Geri Aç") { _, _ ->
+                            val toEnable = sorted.indices
+                                .filter { checked[it] }
+                                .map { sorted[it] }
+                            if (toEnable.isEmpty()) {
+                                Toast.makeText(this@MainActivity, "Geri açılacak paket seçilmedi.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                runAdbTask("Seçili Paketleri Geri Açma") { onWait, onProg ->
+                                    boosterManager.reEnableRawPackages(toEnable, onWait, onProg)
+                                }
+                            }
+                        }
+                        .setNeutralButton("🔧 Web/Google Uyumunu Onar") { _, _ ->
+                            runAdbTask("Tarayıcı & Google Uyumu Onarımı") { onWait, onProg ->
+                                boosterManager.repairWebAndGoogleCompat(onWait, onProg)
+                            }
+                        }
+                        .setNegativeButton("Kapat", null)
+                        .show()
+                },
+                onFailure = { err ->
+                    boosterOutputText.text = "❌ Uyutulan paket listesi okunamadı:\n${err.message}"
+                }
+            )
+        }
+    }
+
     private fun setupBrowserPanel() {
         btnBrowserOpenNow.setOnClickListener { ServiceBridge.openBrowser(null) }
         btnBrowserAddShortcut.setOnClickListener { showAddBookmarkDialog() }
@@ -684,7 +778,12 @@ class MainActivity : AppCompatActivity() {
                 WebStorage.getInstance().deleteAllData()
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
-                WebView(this).clearCache(true)
+                val tmpWebView = WebView(applicationContext)
+                try {
+                    tmpWebView.clearCache(true)
+                } finally {
+                    tmpWebView.destroy()
+                }
                 Toast.makeText(this, "✅ Tarayıcı önbelleği ve çerezler temizlendi.", Toast.LENGTH_SHORT).show()
             } catch (t: Throwable) {
                 Toast.makeText(this, "Temizleme hatası: ${t.message}", Toast.LENGTH_SHORT).show()

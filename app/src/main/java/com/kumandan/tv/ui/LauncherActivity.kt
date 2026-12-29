@@ -33,6 +33,8 @@ import com.kumandan.tv.core.EmergencyResetTracker
 import com.kumandan.tv.core.LauncherGridKey
 import com.kumandan.tv.core.LauncherStateHelper
 import com.kumandan.tv.adb.AccessibilitySelfHealer
+import com.kumandan.tv.adb.SonyDebloatCatalog
+import com.kumandan.tv.core.BufferAdvisor
 import com.kumandan.tv.core.WebBookmark
 import com.kumandan.tv.network.LanWebServer
 import com.kumandan.tv.service.KumandanKeepAliveService
@@ -41,6 +43,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -321,32 +324,63 @@ class LauncherActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun boostMemoryAndCleanBackground() {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
-        val beforeInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(beforeInfo)
+    private var isRamCleaning: Boolean = false
 
-        var killedCount = 0
-        for (app in cachedInstalledApps) {
-            if (app.packageName == packageName) continue
-            try {
-                am.killBackgroundProcesses(app.packageName)
-                killedCount++
-            } catch (_: Throwable) {
+    private fun readFreeRamMb(): Pair<Int, Int> {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am?.getMemoryInfo(mi)
+        val totalMb = (mi.totalMem / (1024L * 1024L)).toInt()
+        val procAvailMb = try {
+            val raw = File("/proc/meminfo").readText()
+            BufferAdvisor.parseMemAvailableKb(raw)?.div(1024L)?.toInt()
+        } catch (_: Throwable) {
+            null
+        }
+        val availMb = procAvailMb ?: (mi.availMem / (1024L * 1024L)).toInt()
+        return availMb to totalMb
+    }
+
+    private fun boostMemoryAndCleanBackground() {
+        if (isRamCleaning) return
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        isRamCleaning = true
+        val appsSnapshot = cachedInstalledApps.map { it.packageName }
+        val selfPkg = packageName
+        val protectedPkgs = SonyDebloatCatalog.CRITICAL_PROTECTED_PACKAGES + setOf(
+            selfPkg,
+            "com.google.android.katniss",
+            "com.google.android.tvlauncher",
+            "com.google.android.leanbacklauncher"
+        )
+
+        lifecycleScope.launch {
+            val (beforeMb, afterMb, totalMb, cleanedCount) = withContext(Dispatchers.IO) {
+                val (before, total) = readFreeRamMb()
+                var cleaned = 0
+                for (pkg in appsSnapshot) {
+                    if (pkg in protectedPkgs) continue
+                    try {
+                        am.killBackgroundProcesses(pkg)
+                        cleaned++
+                    } catch (_: Throwable) {
+                    }
+                }
+                val (after, _) = readFreeRamMb()
+                Quad(before, after, total, cleaned)
+            }
+            isRamCleaning = false
+            if (!isFinishing && !isDestroyed) {
+                Toast.makeText(
+                    this@LauncherActivity,
+                    "🧹 Bellek ferahlatıldı ($cleanedCount uygulama tarandı) · Boş RAM: $beforeMb → $afterMb / $totalMb MB\n(Derin hızlandırma/onarım için basılı tutun)",
+                    Toast.LENGTH_LONG
+                ).show()
             }
         }
-        System.gc()
-
-        val afterInfo = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(afterInfo)
-        val availMb = (afterInfo.availMem / (1024L * 1024L)).toInt()
-        val totalMb = (afterInfo.totalMem / (1024L * 1024L)).toInt()
-        Toast.makeText(
-            this,
-            "🧹 Bellek ferahlatıldı ($killedCount arka plan tarandı) · Boş RAM: $availMb / $totalMb MB\n(Derin hızlandırma/debloat için butona basılı tutun)",
-            Toast.LENGTH_LONG
-        ).show()
     }
+
+    private data class Quad(val a: Int, val b: Int, val c: Int, val d: Int)
 
     private fun observeState() {
         lifecycleScope.launch {
