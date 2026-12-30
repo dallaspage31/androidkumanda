@@ -46,6 +46,8 @@ object ConfigJsonCodec {
         val cursorSpeed = obj.optInt("cursorSpeedMode", 1).coerceIn(0, 2)
         val navMode = obj.optInt("browserNavMode", AppConfig.NAV_MODE_SMART_FOCUS)
             .coerceIn(AppConfig.NAV_MODE_SMART_FOCUS, AppConfig.NAV_MODE_CURSOR)
+        val engine = obj.optInt("browserEngine", AppConfig.ENGINE_GECKO)
+            .coerceIn(AppConfig.ENGINE_GECKO, AppConfig.ENGINE_WEBVIEW)
 
         return AppConfig(
             watchdogEnabled = obj.optBoolean("watchdogEnabled", true),
@@ -60,6 +62,7 @@ object ConfigJsonCodec {
             browserZoomPercent = zoom,
             cursorSpeedMode = cursorSpeed,
             browserNavMode = navMode,
+            browserEngine = engine,
             autoNativePlayer = obj.optBoolean("autoNativePlayer", true),
             playerBufferMb = BufferAdvisor.normalizeMb(obj.optInt("playerBufferMb", BufferAdvisor.DEFAULT_BUFFER_MB)),
             webServerEnabled = obj.optBoolean("webServerEnabled", true),
@@ -84,6 +87,7 @@ object ConfigJsonCodec {
             put("browserZoomPercent", cfg.browserZoomPercent)
             put("cursorSpeedMode", cfg.cursorSpeedMode)
             put("browserNavMode", cfg.browserNavMode)
+            put("browserEngine", cfg.browserEngine)
             put("autoNativePlayer", cfg.autoNativePlayer)
             put("playerBufferMb", BufferAdvisor.normalizeMb(cfg.playerBufferMb))
             put("webServerEnabled", cfg.webServerEnabled)

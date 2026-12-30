@@ -208,8 +208,8 @@ object OtaUpdater {
 
     private fun downloadFile(urlStr: String, dest: File) {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000
-            readTimeout = 60_000
+            connectTimeout = 20_000
+            readTimeout = 120_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Kumandan-TV/${BuildConfig.VERSION_NAME}")
         }
@@ -221,7 +221,7 @@ object OtaUpdater {
             dest.parentFile?.mkdirs()
             conn.inputStream.use { input ->
                 FileOutputStream(dest).use { out ->
-                    val buf = ByteArray(16 * 1024)
+                    val buf = ByteArray(32 * 1024)
                     while (true) {
                         val n = input.read(buf)
                         if (n <= 0) break

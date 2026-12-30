@@ -106,6 +106,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnBrowserCycleZoom: Button
     private lateinit var btnBrowserCycleCursor: Button
     private lateinit var btnBrowserClearData: Button
+    private lateinit var btnBrowserToggleEngine: Button
     private lateinit var btnBrowserToggleNavMode: Button
 
     // Web, OTA, USB & Logs panel
@@ -314,6 +315,7 @@ class MainActivity : AppCompatActivity() {
         btnBrowserCycleZoom = findViewById(R.id.btnBrowserCycleZoom)
         btnBrowserCycleCursor = findViewById(R.id.btnBrowserCycleCursor)
         btnBrowserClearData = findViewById(R.id.btnBrowserClearData)
+        btnBrowserToggleEngine = findViewById(R.id.btnBrowserToggleEngine)
         btnBrowserToggleNavMode = findViewById(R.id.btnBrowserToggleNavMode)
 
         webAddressBanner = findViewById(R.id.webAddressBanner)
@@ -784,10 +786,30 @@ class MainActivity : AppCompatActivity() {
                 } finally {
                     tmpWebView.destroy()
                 }
+                com.kumandan.tv.browser.GeckoRuntimeHost.clearStorageIfInitialized()
                 Toast.makeText(this, "✅ Tarayıcı önbelleği ve çerezler temizlendi.", Toast.LENGTH_SHORT).show()
             } catch (t: Throwable) {
                 Toast.makeText(this, "Temizleme hatası: ${t.message}", Toast.LENGTH_SHORT).show()
             }
+        }
+        btnBrowserToggleEngine.setOnClickListener {
+            val updated = ServiceBridge.configRepository.updateConfig { cur ->
+                val next = if (cur.browserEngine == AppConfig.ENGINE_GECKO) {
+                    AppConfig.ENGINE_WEBVIEW
+                } else {
+                    AppConfig.ENGINE_GECKO
+                }
+                cur.copy(browserEngine = next)
+            }
+            Toast.makeText(
+                this,
+                if (updated.browserEngine == AppConfig.ENGINE_GECKO) {
+                    "Tarayıcı Motoru: 🦊 Gömülü Firefox 153 ESR (GeckoView)"
+                } else {
+                    "Tarayıcı Motoru: 🌐 Sistem WebView (Hafif Yedek)"
+                },
+                Toast.LENGTH_SHORT
+            ).show()
         }
         btnBrowserToggleNavMode.setOnClickListener {
             val updated = ServiceBridge.configRepository.updateConfig { cur ->
@@ -1145,9 +1167,14 @@ class MainActivity : AppCompatActivity() {
         } else {
             "🎯 Serbest İmleç"
         }
+        val engineLabel = if (cfg.browserEngine == AppConfig.ENGINE_GECKO) {
+            "🦊 Firefox 153 ESR (Gömülü)"
+        } else {
+            "🌐 Sistem WebView"
+        }
         browserPanelSummaryText.text =
-            "Kayıtlı Kısayol: $bookmarkCount · Mod: $navLabel · Reklam Engel: ${if (cfg.adBlockEnabled) "AÇIK" else "KAPALI"} · " +
-            "Yakınlaştırma: %${cfg.browserZoomPercent} · İmleç: $speedLabel"
+            "Motor: $engineLabel · Kısayol: $bookmarkCount · Mod: $navLabel · Reklam Engel: ${if (cfg.adBlockEnabled) "AÇIK" else "KAPALI"} · " +
+            "Boyut: %${cfg.browserZoomPercent} · İmleç: $speedLabel"
 
         btnBrowserToggleAdBlock.text = "Reklam Engelleyici: ${if (cfg.adBlockEnabled) "AÇIK" else "KAPALI"}"
         btnBrowserToggleAdBlock.setBackgroundResource(
@@ -1157,9 +1184,21 @@ class MainActivity : AppCompatActivity() {
         btnBrowserToggleRedirect.setBackgroundResource(
             if (cfg.strictRedirectGuard) R.drawable.tv_btn_success_selector else R.drawable.tv_focus_selector
         )
-        btnBrowserToggleUa.text = "Kimlik: ${if (cfg.desktopUserAgent) "Masaüstü (UA)" else "Orijinal WebView"}"
+        btnBrowserToggleUa.text = "Kimlik: ${if (cfg.desktopUserAgent) "Masaüstü (UA)" else "Orijinal (Önerilen)"}"
         btnBrowserCycleZoom.text = "Sayfa Boyutu: %${cfg.browserZoomPercent}"
         btnBrowserCycleCursor.text = "İmleç Hızı: $speedLabel"
+        btnBrowserToggleEngine.text = if (cfg.browserEngine == AppConfig.ENGINE_GECKO) {
+            "🦊 Tarayıcı Motoru: Gömülü Firefox 153 ESR (Önerilen)"
+        } else {
+            "🌐 Tarayıcı Motoru: Sistem WebView (Hafif Yedek)"
+        }
+        btnBrowserToggleEngine.setBackgroundResource(
+            if (cfg.browserEngine == AppConfig.ENGINE_GECKO) {
+                R.drawable.tv_btn_success_selector
+            } else {
+                R.drawable.tv_focus_selector
+            }
+        )
         btnBrowserToggleNavMode.text = "🎮 Kumanda Modu: $navLabel (Basılı OK: Değiş)"
         btnBrowserToggleNavMode.setBackgroundResource(
             if (cfg.browserNavMode == AppConfig.NAV_MODE_SMART_FOCUS) {

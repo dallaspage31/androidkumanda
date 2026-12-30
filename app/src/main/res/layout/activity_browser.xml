@@ -371,8 +371,8 @@
                 android:focusable="true"
                 android:focusableInTouchMode="true">
 
-                <WebView
-                    android:id="@+id/browserWebView"
+                <FrameLayout
+                    android:id="@+id/browserEngineContainer"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent" />
             </com.kumandan.tv.browser.TvCursorLayout>

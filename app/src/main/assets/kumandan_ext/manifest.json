@@ -1,0 +1,37 @@
+{
+  "manifest_version": 2,
+  "name": "Kumandan TV Bridge",
+  "version": "1.0.0",
+  "description": "Built-in ad shield, stream sniffer, and TV D-Pad navigation bridge for Kumandan.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "kumandan-bridge@kumandan.tv"
+    }
+  },
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "cookies",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons",
+    "<all_urls>"
+  ],
+  "background": {
+    "scripts": [
+      "background.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_end",
+      "all_frames": false
+    }
+  ]
+}

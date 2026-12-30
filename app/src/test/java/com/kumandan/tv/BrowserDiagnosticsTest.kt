@@ -102,4 +102,28 @@ class BrowserDiagnosticsTest {
         assertTrue(report.summaryText.contains("WebView eski (Chrome/91)"))
         assertTrue(report.summaryText.contains("katniss"))
     }
+
+    @Test
+    fun reportsEmbeddedGeckoViewCleanlyEvenWhenSystemWebViewIsOld() {
+        val report = BrowserDiagnostics.buildReport(
+            BrowserDiagnostics.Snapshot(
+                webViewLabel = "Chrome/91 (com.android.chrome 91.0.4472.120)",
+                chromiumMajor = 91,
+                androidApi = 28,
+                desktopUaEnabled = false,
+                adBlockEnabled = true,
+                animatorDurationScale = 0.5f,
+                clockDriftSeconds = 2L,
+                disabledCompatPackages = emptyList(),
+                assistantDisabled = false,
+                usingGeckoEngine = true,
+                geckoVersion = "153.0"
+            )
+        )
+        assertFalse(report.hasActionableFixes)
+        assertFalse(report.needsCompatRepair)
+        assertTrue(report.summaryText.contains("Firefox 153.0 (GeckoView ESR)"))
+        assertTrue(report.summaryText.contains("Orijinal Firefox"))
+        assertFalse(report.summaryText.contains("WebView eski"))
+    }
 }

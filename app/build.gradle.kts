@@ -5,14 +5,14 @@ plugins {
 
 android {
     namespace = "com.kumandan.tv"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.kumandan.tv"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "4.3.0"
+        versionCode = 13
+        versionName = "5.0.0"
     }
 
     val localKeystore = rootProject.file("keystore/kumandan-release.jks")
@@ -52,13 +52,16 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // Android 9 (API 28) requires extracted native libs for reliable libnss3/libxul loading
+            useLegacyPackaging = true
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = "17"
     }
 
     buildFeatures {
@@ -70,21 +73,30 @@ android {
     }
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
 configurations.all {
     resolutionStrategy {
         force("com.google.guava:guava:32.0.1-jre")
         force("com.google.guava:failureaccess:1.0.1")
         force("com.google.guava:listenablefuture:9999.0-empty-to-avoid-conflict-with-guava")
+        force("androidx.core:core:1.15.0")
+        force("androidx.core:core-ktx:1.15.0")
     }
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
-    implementation("androidx.media3:media3-exoplayer:1.4.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.4.1")
+    implementation("androidx.media3:media3-exoplayer:1.10.1")
+    implementation("androidx.media3:media3-exoplayer-hls:1.10.1")
+    implementation("org.mozilla.geckoview:geckoview-armeabi-v7a:153.0.20260810162159")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

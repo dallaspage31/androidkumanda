@@ -126,6 +126,20 @@ class ConfigPersistenceCompatibilityTest {
         assertEquals(cfg, reParsed)
         assertTrue("Legacy config without autoNativePlayer must default true", reParsed.autoNativePlayer)
         assertEquals(24, reParsed.playerBufferMb)
+        assertEquals(
+            "Legacy config without browserEngine must default to embedded GeckoView",
+            AppConfig.ENGINE_GECKO,
+            reParsed.browserEngine
+        )
+
+        val webViewCfg = reParsed.copy(browserEngine = AppConfig.ENGINE_WEBVIEW)
+        val webViewRoundTrip = ConfigJsonCodec.parseConfigObject(ConfigJsonCodec.configToJsonObject(webViewCfg))
+        assertEquals(AppConfig.ENGINE_WEBVIEW, webViewRoundTrip.browserEngine)
+
+        val invalidEngineJson = JSONObject("""{"browserEngine": 99}""")
+        assertEquals(AppConfig.ENGINE_WEBVIEW, ConfigJsonCodec.parseConfigObject(invalidEngineJson).browserEngine)
+        val negativeEngineJson = JSONObject("""{"browserEngine": -5}""")
+        assertEquals(AppConfig.ENGINE_GECKO, ConfigJsonCodec.parseConfigObject(negativeEngineJson).browserEngine)
     }
 
     @Test

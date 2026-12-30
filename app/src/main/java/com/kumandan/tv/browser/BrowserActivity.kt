@@ -114,7 +114,11 @@ class BrowserActivity : AppCompatActivity() {
     private lateinit var fullscreenVideoContainer: FrameLayout
     private lateinit var fullscreenHintText: TextView
     private lateinit var cursorLayout: TvCursorLayout
-    private lateinit var webView: WebView
+    private lateinit var browserEngineContainer: FrameLayout
+    private var webView: WebView? = null
+    private var geckoBridge: GeckoSessionBridge? = null
+    private var activeEngine: Int = AppConfig.ENGINE_GECKO
+    private var isGeckoFullscreen: Boolean = false
     private lateinit var browserUrlEdit: EditText
     private lateinit var browserProgressBar: ProgressBar
     private lateinit var browserSpeedDialPanel: LinearLayout
@@ -246,7 +250,7 @@ class BrowserActivity : AppCompatActivity() {
                     clearCapturedStreamsForNewPage()
                     forceAutoOpenAfterRefresh = true
                     showModeHud("🔄 Yayın jetonu yenileniyor, kaldığın saniyeden açılacak...")
-                    webView.loadUrl(targetPage)
+                    engineLoadUrl(targetPage)
                 }
             }
             NativePlayerActivity.RESULT_OPEN_URL -> {
@@ -290,13 +294,13 @@ class BrowserActivity : AppCompatActivity() {
         launchNativePlayer(stream)
     }
     private val smartCenterLongPressRunnable = Runnable {
-        if (browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
+        if (browserSpeedDialPanel.visibility != View.VISIBLE && !isAnyFullscreen()) {
             smartCenterLongPressFired = true
             toggleNavMode(preservePosition = true)
         }
     }
     private val playerCenterLongPressRunnable = Runnable {
-        if (isInPageVideoControlActive && customVideoView == null && browserSpeedDialPanel.visibility != View.VISIBLE) {
+        if (isInPageVideoControlActive && !isAnyFullscreen() && browserSpeedDialPanel.visibility != View.VISIBLE) {
             playerCenterLongPressFired = true
             isInPageVideoControlActive = false
             if (currentNavMode != AppConfig.NAV_MODE_CURSOR) {
@@ -313,14 +317,14 @@ class BrowserActivity : AppCompatActivity() {
     private val hitTestRunnable = Runnable {
         hitTestPending = false
         if (browserSpeedDialPanel.visibility == View.VISIBLE ||
-            customVideoView != null ||
+            isAnyFullscreen() ||
             currentNavMode != AppConfig.NAV_MODE_CURSOR
         ) {
             return@Runnable
         }
         val xr = pendingHitXRatio
         val yr = pendingHitYRatio
-        webView.evaluateJavascript("window.__kumandanHitTestAt && window.__kumandanHitTestAt($xr, $yr);") { res ->
+        runHitTest(xr, yr) { res ->
             val clean = BrowserSmartNav.unwrapJsString(res)
             cursorLayout.overClickableTarget = (clean == "clickable")
         }
@@ -331,7 +335,7 @@ class BrowserActivity : AppCompatActivity() {
         setContentView(R.layout.activity_browser)
 
         bindViews()
-        setupWebView()
+        setupBrowserEngine()
         setupCursorCallbacks()
         setupToolbarActions()
         setupStreamBanner()
@@ -360,8 +364,12 @@ class BrowserActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isNativePlayerLaunching = false
-        webView.onResume()
-        webView.resumeTimers()
+        if (isUsingGecko()) {
+            geckoBridge?.setActive(true)
+        } else {
+            webView?.onResume()
+            webView?.resumeTimers()
+        }
         ServiceBridge.registerBrowserBridge(remoteBridge)
         if (browserSpeedDialPanel.visibility != View.VISIBLE) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -373,15 +381,19 @@ class BrowserActivity : AppCompatActivity() {
         cursorLayout.stopTicker()
         fullscreenCursorLayout.stopTicker()
         uiHandler.removeCallbacks(autoOpenNativeRunnable)
-        if (customVideoView == null) {
+        if (!isAnyFullscreen()) {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         destroyPopupProbe()
-        try {
-            CookieManager.getInstance().flush()
-        } catch (_: Throwable) {
+        if (isUsingGecko()) {
+            geckoBridge?.setActive(false)
+        } else {
+            try {
+                CookieManager.getInstance().flush()
+            } catch (_: Throwable) {
+            }
+            webView?.onPause()
         }
-        webView.onPause()
         super.onPause()
     }
 
@@ -389,8 +401,12 @@ class BrowserActivity : AppCompatActivity() {
         super.onTrimMemory(level)
         if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             try {
-                // Free decoded bitmap/resource memory cache without touching cookies, logins, or rules
-                webView.clearCache(false)
+                if (isUsingGecko()) {
+                    GeckoRuntimeHost.trimCachesIfInitialized()
+                } else {
+                    // Free decoded bitmap/resource memory cache without touching cookies, logins, or rules
+                    webView?.clearCache(false)
+                }
             } catch (_: Throwable) {
             }
         }
@@ -403,11 +419,188 @@ class BrowserActivity : AppCompatActivity() {
         destroyPopupProbe()
         uiHandler.removeCallbacksAndMessages(null)
         try {
-            webView.stopLoading()
-            webView.destroy()
+            geckoBridge?.destroy()
+            geckoBridge = null
+        } catch (_: Throwable) {
+        }
+        try {
+            webView?.stopLoading()
+            webView?.destroy()
+            webView = null
         } catch (_: Throwable) {
         }
         super.onDestroy()
+    }
+
+    private fun isUsingGecko(): Boolean = activeEngine == AppConfig.ENGINE_GECKO && geckoBridge != null
+
+    private fun activeEngineView(): View = geckoBridge?.geckoView ?: webView ?: browserEngineContainer
+
+    private fun isAnyFullscreen(): Boolean = customVideoView != null || isGeckoFullscreen
+
+    private fun engineCurrentUrl(): String? = if (isUsingGecko()) geckoBridge?.currentUrl else webView?.url
+
+    private fun engineCurrentTitle(): String? = if (isUsingGecko()) geckoBridge?.currentTitle else webView?.title
+
+    private fun engineCanGoBack(): Boolean = if (isUsingGecko()) geckoBridge?.canGoBack == true else webView?.canGoBack() == true
+
+    private fun engineCanGoForward(): Boolean = if (isUsingGecko()) geckoBridge?.canGoForward == true else webView?.canGoForward() == true
+
+    private fun engineGoBack() {
+        if (isUsingGecko()) geckoBridge?.goBack() else webView?.goBack()
+    }
+
+    private fun engineGoForward() {
+        if (isUsingGecko()) geckoBridge?.goForward() else webView?.goForward()
+    }
+
+    private fun engineReload() {
+        if (isUsingGecko()) geckoBridge?.reload() else webView?.reload()
+    }
+
+    private fun engineLoadUrl(url: String, referer: String? = null) {
+        if (isUsingGecko()) {
+            geckoBridge?.loadUrl(url, referer)
+        } else {
+            if (!referer.isNullOrBlank()) {
+                webView?.loadUrl(url, mapOf("Referer" to referer))
+            } else {
+                webView?.loadUrl(url)
+            }
+        }
+    }
+
+    private fun runSmartBootstrap() {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("smart_bootstrap")
+        } else {
+            webView?.evaluateJavascript(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS, null)
+        }
+    }
+
+    private fun runCosmeticHide() {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("cosmetic_hide")
+        } else {
+            webView?.evaluateJavascript(AdBlockEngine.COSMETIC_HIDE_JS, null)
+        }
+    }
+
+    private fun runSmartClear() {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("smart_clear")
+        } else {
+            webView?.evaluateJavascript("window.__kumandanSmartClear && window.__kumandanSmartClear();", null)
+        }
+    }
+
+    private fun runSmartFocusNear(xr: Float, yr: Float) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("smart_focus_near", mapOf("xRatio" to xr.toDouble(), "yRatio" to yr.toDouble()))
+        } else {
+            webView?.evaluateJavascript("window.__kumandanSmartFocusNear && window.__kumandanSmartFocusNear($xr, $yr);", null)
+        }
+    }
+
+    private fun runSmartMove(dir: String, cb: (String?) -> Unit) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("smart_move", mapOf("dir" to dir), cb)
+        } else {
+            val js = "(function(){ if (!window.__kumandanSmartMove) return JSON.stringify({status:'none'}); return window.__kumandanSmartMove('$dir'); })();"
+            webView?.evaluateJavascript(js) { cb(it) } ?: cb(null)
+        }
+    }
+
+    private fun runSmartActivate(cb: (String?) -> Unit) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("smart_activate", callback = cb)
+        } else {
+            val js = "(function(){ if (!window.__kumandanSmartActivate) return JSON.stringify({action:'none'}); return window.__kumandanSmartActivate(); })();"
+            webView?.evaluateJavascript(js) { cb(it) } ?: cb(null)
+        }
+    }
+
+    private fun runHitTest(xr: Float, yr: Float, cb: (String?) -> Unit) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("hit_test", mapOf("xRatio" to xr.toDouble(), "yRatio" to yr.toDouble()), cb)
+        } else {
+            webView?.evaluateJavascript("window.__kumandanHitTestAt && window.__kumandanHitTestAt($xr, $yr);") { cb(it) } ?: cb(null)
+        }
+    }
+
+    private fun runScrollBy(dyPx: Int) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("scroll_by", mapOf("dyPx" to dyPx))
+        } else {
+            webView?.evaluateJavascript("window.__kumandanScrollBy && window.__kumandanScrollBy($dyPx);", null)
+        }
+    }
+
+    private fun runFillInput(text: String, submit: Boolean, cb: (String?) -> Unit) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("fill_input", mapOf("text" to text, "submit" to submit), cb)
+        } else {
+            val quoted = JSONObject.quote(text)
+            val js = "(function(){ if (window.__kumandanFillInput) { return window.__kumandanFillInput($quoted, $submit); } return false; })();"
+            webView?.evaluateJavascript(js) { cb(it) } ?: cb("false")
+        }
+    }
+
+    private fun runApplySelect(index: Int) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("apply_select", mapOf("index" to index))
+        } else {
+            webView?.evaluateJavascript(BrowserSmartNav.buildApplySelectOptionJs(index), null)
+        }
+    }
+
+    private fun runPauseAllMedia() {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("pause_media")
+        } else {
+            webView?.evaluateJavascript(BrowserSmartNav.buildPauseAllMediaJs(), null)
+        }
+    }
+
+    private fun runFindEpisodes(cb: (String?) -> Unit) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("find_episodes", callback = cb)
+        } else {
+            webView?.evaluateJavascript(BrowserSmartNav.buildFindEpisodeLinksJs()) { cb(it) } ?: cb(null)
+        }
+    }
+
+    private fun runPlayerCmd(cmd: String, cb: (String?) -> Unit) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("player_cmd", mapOf("playerCmd" to cmd), cb)
+        } else {
+            webView?.evaluateJavascript(BrowserSmartNav.buildHybridPlayerCommandJs(cmd)) { cb(it) } ?: cb("none")
+        }
+    }
+
+    private fun runFocusPlayer(cb: (String?) -> Unit) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("focus_player", callback = cb)
+        } else {
+            val js = "(function(){ return window.__kumandanFocusAndActivatePlayer ? window.__kumandanFocusAndActivatePlayer() : JSON.stringify({action:'none'}); })();"
+            webView?.evaluateJavascript(js) { cb(it) } ?: cb(null)
+        }
+    }
+
+    private fun runMaximizeVideo(cb: (String?) -> Unit) {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("maximize_video", callback = cb)
+        } else {
+            webView?.evaluateJavascript(AdBlockEngine.MAXIMIZE_VIDEO_JS) { cb(it) } ?: cb("none")
+        }
+    }
+
+    private fun runExitMaximizeVideo() {
+        if (isUsingGecko()) {
+            geckoBridge?.callPageRpc("exit_maximize_video")
+        } else {
+            webView?.evaluateJavascript(AdBlockEngine.EXIT_MAXIMIZE_VIDEO_JS, null)
+        }
     }
 
     private fun bindViews() {
@@ -417,7 +610,7 @@ class BrowserActivity : AppCompatActivity() {
         fullscreenVideoContainer = findViewById(R.id.fullscreenVideoContainer)
         fullscreenHintText = findViewById(R.id.fullscreenHintText)
         cursorLayout = findViewById(R.id.cursorLayout)
-        webView = findViewById(R.id.browserWebView)
+        browserEngineContainer = findViewById(R.id.browserEngineContainer)
         browserUrlEdit = findViewById(R.id.browserUrlEdit)
         browserProgressBar = findViewById(R.id.browserProgressBar)
         browserSpeedDialPanel = findViewById(R.id.browserSpeedDialPanel)
@@ -456,6 +649,10 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun handleBackNavigation() {
+        if (isGeckoFullscreen) {
+            geckoBridge?.exitFullScreen()
+            return
+        }
         if (hideFullscreenVideo()) return
         if (streamDetectedBar.visibility == View.VISIBLE) {
             uiHandler.removeCallbacks(autoOpenNativeRunnable)
@@ -491,8 +688,8 @@ class BrowserActivity : AppCompatActivity() {
             return
         }
         if (browserSpeedDialPanel.visibility != View.VISIBLE) {
-            if (webView.canGoBack()) {
-                webView.goBack()
+            if (engineCanGoBack()) {
+                engineGoBack()
                 return
             }
             showSpeedDial(true)
@@ -503,10 +700,10 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun setupCursorCallbacks() {
         cursorLayout.externalJsScroll = { dyPx ->
-            webView.evaluateJavascript(
-                "window.__kumandanScrollBy && window.__kumandanScrollBy($dyPx);",
-                null
-            )
+            runScrollBy(dyPx)
+        }
+        cursorLayout.externalScrollYProvider = {
+            if (isUsingGecko()) geckoBridge?.currentScrollY ?: 0 else webView?.scrollY ?: 0
         }
         cursorLayout.onCursorMoved = { xr, yr ->
             pendingHitXRatio = xr
@@ -522,23 +719,301 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
         cursorLayout.onLongPressCenter = {
-            if (browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
+            if (browserSpeedDialPanel.visibility != View.VISIBLE && !isAnyFullscreen()) {
                 toggleNavMode(preservePosition = true)
             }
         }
     }
 
+    private fun setupBrowserEngine() {
+        val cfg = ServiceBridge.configRepository.currentConfig()
+        cachedAdBlockEnabled = cfg.adBlockEnabled
+        cachedStrictRedirectGuard = cfg.strictRedirectGuard
+        cachedAutoNativePlayer = cfg.autoNativePlayer
+        currentNavMode = cfg.browserNavMode
+        cursorLayout.speedMode = cfg.cursorSpeedMode
+        fullscreenCursorLayout.speedMode = cfg.cursorSpeedMode
+
+        activeEngine = cfg.browserEngine
+        if (activeEngine == AppConfig.ENGINE_GECKO) {
+            val ok = setupGeckoEngine(cfg)
+            if (ok) return
+            activeEngine = AppConfig.ENGINE_WEBVIEW
+        }
+        setupWebView()
+    }
+
+    private fun setupGeckoEngine(cfg: AppConfig): Boolean {
+        return try {
+            val bridge = GeckoSessionBridge(
+                context = this,
+                callbacks = object : GeckoSessionBridge.Callbacks {
+                    override fun isAdBlockEnabled(): Boolean = cachedAdBlockEnabled
+                    override fun isStrictRedirectGuardEnabled(): Boolean = cachedStrictRedirectGuard
+                    override fun isChallengeContext(): Boolean =
+                        BrowserIdentity.isChallengePageUrlOrTitle(lastMainPageUrl, lastMainPageTitle)
+
+                    override fun consumeAllowedOnceUrl(targetUrl: String): Boolean {
+                        val allowed = allowedOnceUrl
+                        if (allowed != null && allowed == targetUrl) {
+                            allowedOnceUrl = null
+                            return true
+                        }
+                        return false
+                    }
+
+                    override fun onPageStarted(url: String?) {
+                        isCssVideoMaximized = false
+                        isInPageVideoControlActive = false
+                        isCinemaModeActive = false
+                        isTempChallengeCursorActive = false
+                        smartNavBootstrappedForCurrentPage = false
+                        lastMainPageTitle = null
+                        if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
+                            lastMainPageUrl = url
+                            if (!browserUrlEdit.hasFocus()) {
+                                browserUrlEdit.setText(url)
+                            }
+                        }
+                        if (!isGeckoFullscreen) {
+                            browserToolbar.visibility = View.VISIBLE
+                        }
+                        clearCapturedStreamsForNewPage()
+                    }
+
+                    override fun onPageFinished(url: String?, title: String?, success: Boolean) {
+                        if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
+                            lastMainPageUrl = url
+                            lastMainPageTitle = title
+                            if (!browserUrlEdit.hasFocus()) {
+                                browserUrlEdit.setText(url)
+                            }
+                        }
+
+                        val isChallenge = BrowserIdentity.isChallengePageUrlOrTitle(url, title)
+                        if (isChallenge) {
+                            enterChallengeCursorIfNeeded(url)
+                            return
+                        }
+                        exitChallengeCursorIfNeeded()
+
+                        if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
+                            checkMirrorBookmarkSwitch(url)
+                            val token = ++pageFinishWatchRecordToken
+                            recordCurrentPageWatchHistory()
+                            uiHandler.postDelayed({
+                                if (!isFinishing && !isDestroyed && token == pageFinishWatchRecordToken) {
+                                    recordCurrentPageWatchHistory()
+                                }
+                            }, 2500L)
+                        }
+                        if (cachedAdBlockEnabled) {
+                            runCosmeticHide()
+                        }
+                        smartNavBootstrappedForCurrentPage = true
+                        runSmartBootstrap()
+                    }
+
+                    override fun onProgressChanged(progress: Int) {
+                        if (progress in 1..99) {
+                            browserProgressBar.visibility = View.VISIBLE
+                            browserProgressBar.progress = progress
+                        } else {
+                            browserProgressBar.visibility = View.GONE
+                        }
+                        if (progress >= 65 && !smartNavBootstrappedForCurrentPage) {
+                            val curUrl = engineCurrentUrl() ?: lastMainPageUrl
+                            val curTitle = engineCurrentTitle() ?: lastMainPageTitle
+                            if (!curUrl.isNullOrBlank() &&
+                                curUrl != "about:blank" &&
+                                curUrl != "about:srcdoc" &&
+                                !BrowserIdentity.isChallengePageUrlOrTitle(curUrl, curTitle)
+                            ) {
+                                smartNavBootstrappedForCurrentPage = true
+                                runSmartBootstrap()
+                            }
+                        }
+                    }
+
+                    override fun onTitleChanged(title: String?) {
+                        lastMainPageTitle = title
+                        val curUrl = engineCurrentUrl() ?: lastMainPageUrl
+                        if (BrowserIdentity.isChallengePageUrlOrTitle(curUrl, title)) {
+                            if (!isTempChallengeCursorActive) {
+                                enterChallengeCursorIfNeeded(curUrl)
+                            }
+                        } else if (isTempChallengeCursorActive &&
+                            !title.isNullOrBlank() &&
+                            !title.startsWith("http", ignoreCase = true)
+                        ) {
+                            exitChallengeCursorIfNeeded()
+                        }
+                    }
+
+                    override fun onLocationChanged(url: String?) {
+                        if (!url.isNullOrBlank() && url != "about:blank" && url != "about:srcdoc") {
+                            lastMainPageUrl = url
+                            if (!browserUrlEdit.hasFocus()) {
+                                browserUrlEdit.setText(url)
+                            }
+                        }
+                    }
+
+                    override fun onNavigationBlocked(targetUrl: String, currentUrl: String?) {
+                        recordBlockedAndScheduleUi()
+                        ServiceBridge.logger.log(
+                            "WEB",
+                            "Gecko yönlendirme engellendi: ${StreamSniffer.extractSafeUrlForLog(targetUrl)}"
+                        )
+                        val lower = targetUrl.trim().lowercase(Locale.US)
+                        val isHttp = lower.startsWith("http://") || lower.startsWith("https://")
+                        val targetHost = AdBlockEngine.extractHost(targetUrl)
+                        val isAdLike = AdBlockEngine.isAdOrBettingDomain(targetHost) ||
+                            AdBlockEngine.isCloakedAdRedirectPath(targetUrl)
+                        if (isHttp && !isAdLike) {
+                            showRedirectBanner(targetUrl, targetHost ?: targetUrl, currentUrl)
+                        } else {
+                            showThrottledToast("🛡️ Reklam / Bahis yönlendirmesi engellendi")
+                        }
+                    }
+
+                    override fun onPopupRequested(targetUrl: String, currentUrl: String?) {
+                        handleProposedPopupUrl(targetUrl, currentUrl)
+                    }
+
+                    override fun onFullscreenChanged(fullscreen: Boolean) {
+                        isGeckoFullscreen = fullscreen
+                        if (fullscreen) {
+                            isInPageVideoControlActive = false
+                            cursorLayout.cursorEnabled = false
+                            hideBanner()
+                            streamDetectedBar.visibility = View.GONE
+                            browserToolbar.visibility = View.GONE
+                            recordCurrentPageWatchHistory()
+                            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            @Suppress("DEPRECATION")
+                            window.decorView.systemUiVisibility = (
+                                View.SYSTEM_UI_FLAG_FULLSCREEN or
+                                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                                    View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                                )
+                            showModeHud("Tam Ekran · OK: Oynat/Duraklat · Menü: İmleç · Geri: Çık", durationMs = 3500L)
+                        } else {
+                            @Suppress("DEPRECATION")
+                            window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_VISIBLE
+                            if (browserSpeedDialPanel.visibility != View.VISIBLE) {
+                                browserToolbar.visibility = View.VISIBLE
+                                applyNavModeUi(currentNavMode, resetSmartFocus = false)
+                                focusContentArea()
+                            } else {
+                                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                            }
+                        }
+                    }
+
+                    override fun onLoadError(failedUrl: String, reason: String) {
+                        showLoadErrorDialog(failedUrl, reason)
+                    }
+
+                    override fun onEditableTapped(value: String, hint: String, inputType: String) {
+                        val now = SystemClock.uptimeMillis()
+                        if (now - lastInputPromptMs < 650L) return
+                        lastInputPromptMs = now
+                        if (!isFinishing && !isDestroyed) {
+                            showWebInputDialog(value, hint, inputType)
+                        }
+                    }
+
+                    override fun onAdBlocked() {
+                        recordBlockedAndScheduleUi()
+                    }
+
+                    override fun onStreamRequestDetected(
+                        url: String,
+                        documentUrl: String?,
+                        headers: Map<String, String>
+                    ) {
+                        val sub = StreamSniffer.buildSubtitle(url)
+                        if (sub != null) {
+                            synchronized(capturedStreamsLock) {
+                                if (capturedSubtitles.size < 12) {
+                                    capturedSubtitles[sub.url] = sub
+                                }
+                            }
+                            return
+                        }
+                        if (StreamSniffer.isPlayableStreamUrl(url) != null) {
+                            val cookie = headers.entries.firstOrNull {
+                                it.key.equals("Cookie", ignoreCase = true)
+                            }?.value
+                            val fallbackUa = geckoBridge?.cachedUserAgent?.ifBlank { null }
+                                ?: "Mozilla/5.0 (Android 9; Mobile; rv:153.0) Gecko/153.0 Firefox/153.0"
+                            val captured = StreamSniffer.evaluateRequest(
+                                url = url,
+                                requestHeaders = headers,
+                                pageUrl = documentUrl ?: lastMainPageUrl,
+                                fallbackUserAgent = fallbackUa,
+                                cookieHeader = cookie
+                            )
+                            if (captured != null) {
+                                onStreamCaptured(captured)
+                            }
+                        }
+                    }
+
+                    override fun onSessionRecovered() {
+                        Toast.makeText(
+                            this@BrowserActivity,
+                            "Tarayıcı belleği yenilendi, sayfa kurtarılıyor...",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            )
+            browserEngineContainer.removeAllViews()
+            browserEngineContainer.addView(bridge.geckoView)
+            geckoBridge = bridge
+            bridge.initialize(
+                desktopUa = cfg.desktopUserAgent,
+                zoomPercent = cfg.browserZoomPercent,
+                adBlockEnabled = cfg.adBlockEnabled
+            )
+            installedWebViewLabel = GeckoRuntimeHost.geckoMajorLabel()
+            true
+        } catch (t: Throwable) {
+            ServiceBridge.logger.log("WEB", "GeckoView başlatılamadı, Sistem WebView'e düşülüyor: ${t.message}")
+            Toast.makeText(
+                this,
+                "Gömülü Firefox başlatılamadı, Sistem WebView kullanılıyor.",
+                Toast.LENGTH_LONG
+            ).show()
+            geckoBridge = null
+            browserEngineContainer.removeAllViews()
+            false
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     private fun setupWebView() {
-        webView.setBackgroundColor(Color.parseColor("#0B0F17"))
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null)
-        webView.isFocusable = true
-        webView.isFocusableInTouchMode = true
+        val wv = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        browserEngineContainer.removeAllViews()
+        browserEngineContainer.addView(wv)
+        webView = wv
+
+        wv.setBackgroundColor(Color.parseColor("#0B0F17"))
+        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        wv.isFocusable = true
+        wv.isFocusableInTouchMode = true
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         }
 
-        val settings = webView.settings
+        val settings = wv.settings
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.databaseEnabled = true
@@ -586,16 +1061,16 @@ class BrowserActivity : AppCompatActivity() {
 
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
-            setAcceptThirdPartyCookies(webView, true)
+            setAcceptThirdPartyCookies(wv, true)
         }
 
-        webView.addJavascriptInterface(JsInputBridge(), "KumandanBridge")
-        webView.setDownloadListener { url, _, _, _, _ ->
+        wv.addJavascriptInterface(JsInputBridge(), "KumandanBridge")
+        wv.setDownloadListener { url, _, _, _, _ ->
             ServiceBridge.logger.log("WEB", "İndirme engellendi/desteklenmiyor: ${StreamSniffer.extractSafeUrlForLog(url)}")
             showThrottledToast("Dosya indirme devre dışı; medyayı doğrudan tarayıcıda oynatabilirsiniz.")
         }
 
-        webView.webViewClient = object : WebViewClient() {
+        wv.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -796,7 +1271,7 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
 
-        webView.webChromeClient = object : WebChromeClient() {
+        wv.webChromeClient = object : WebChromeClient() {
             override fun getDefaultVideoPoster(): Bitmap {
                 return Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply {
                     eraseColor(Color.parseColor("#0B0F17"))
@@ -944,7 +1419,7 @@ class BrowserActivity : AppCompatActivity() {
             )
         ) {
             if (isHttp && !isFinishing && !isDestroyed) {
-                webView.loadUrl(targetUrl)
+                engineLoadUrl(targetUrl)
             }
             return
         }
@@ -1074,7 +1549,7 @@ class BrowserActivity : AppCompatActivity() {
                 loadInput("$searchQuery güncel giriş adresi")
             }
             .setNeutralButton("↻ Yeniden Dene") { _, _ ->
-                webView.reload()
+                engineReload()
             }
             .setNegativeButton("🏠 Hızlı Giriş") { _, _ ->
                 showSpeedDial(true)
@@ -1182,10 +1657,8 @@ class BrowserActivity : AppCompatActivity() {
         if (browserSpeedDialPanel.visibility == View.VISIBLE) {
             showSpeedDial(false)
         }
-        val quoted = JSONObject.quote(text)
-        val js = "(function(){ if (window.__kumandanFillInput) { return window.__kumandanFillInput($quoted, $submit); } return false; })();"
-        webView.evaluateJavascript(js) { res ->
-            if (res == "false") {
+        runFillInput(text, submit) { res ->
+            if (res == "false" || res == null) {
                 Toast.makeText(
                     this,
                     "Sayfada aktif metin kutusu bulunamadı; önce imleçle arama kutusuna tıklayın.",
@@ -1321,19 +1794,19 @@ class BrowserActivity : AppCompatActivity() {
                 finish()
             } else if (isCssVideoMaximized) {
                 isCssVideoMaximized = false
-                webView.evaluateJavascript(AdBlockEngine.EXIT_MAXIMIZE_VIDEO_JS, null)
-            } else if (webView.canGoBack()) {
-                webView.goBack()
+                runExitMaximizeVideo()
+            } else if (engineCanGoBack()) {
+                engineGoBack()
             } else {
                 showSpeedDial(true)
             }
         }
         findViewById<Button>(R.id.btnNavForward).setOnClickListener {
-            if (webView.canGoForward()) webView.goForward()
+            if (engineCanGoForward()) engineGoForward()
         }
         findViewById<Button>(R.id.btnNavReload).setOnClickListener {
             showSpeedDial(false)
-            webView.reload()
+            engineReload()
         }
         findViewById<Button>(R.id.btnNavHome).setOnClickListener {
             showSpeedDial(true)
@@ -1357,11 +1830,11 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
         findViewById<Button>(R.id.btnBookmarkStar).setOnClickListener {
-            val currentUrl = webView.url ?: browserUrlEdit.text.toString()
+            val currentUrl = engineCurrentUrl() ?: browserUrlEdit.text.toString()
             if (currentUrl.isBlank() || currentUrl == "about:blank") {
                 showBookmarkDialog(null)
             } else {
-                val title = webView.title?.trim().takeUnless { it.isNullOrBlank() }
+                val title = engineCurrentTitle()?.trim().takeUnless { it.isNullOrBlank() }
                     ?: AdBlockEngine.extractHost(currentUrl)
                     ?: "Site"
                 showBookmarkDialog(null, defaultTitle = title, defaultUrl = currentUrl)
@@ -1374,6 +1847,7 @@ class BrowserActivity : AppCompatActivity() {
             val updated = ServiceBridge.configRepository.updateConfig {
                 it.copy(adBlockEnabled = !it.adBlockEnabled)
             }
+            geckoBridge?.applyAdBlockConfig(updated.adBlockEnabled)
             Toast.makeText(
                 this,
                 if (updated.adBlockEnabled) "Reklam Engelleyici: AÇIK" else "Reklam Engelleyici: KAPALI",
@@ -1395,17 +1869,22 @@ class BrowserActivity : AppCompatActivity() {
                 it.copy(desktopUserAgent = !it.desktopUserAgent)
             }
             applyUserAgent(updated.desktopUserAgent)
-            Toast.makeText(
-                this,
+            val msg = if (isUsingGecko()) {
+                if (updated.desktopUserAgent) {
+                    "Masaüstü Firefox kimliği açık"
+                } else {
+                    "Orijinal Firefox kimliği (Önerilen)"
+                }
+            } else {
                 if (updated.desktopUserAgent) {
                     "Masaüstü kimliği açık (Cloudflare döngüsü yaparsa kapatın)"
                 } else {
                     "Orijinal WebView kimliği (Önerilen)"
-                },
-                Toast.LENGTH_SHORT
-            ).show()
+                }
+            }
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
             if (browserSpeedDialPanel.visibility != View.VISIBLE) {
-                webView.reload()
+                engineReload()
             }
         }
         btnMaximizeVideo.setOnClickListener {
@@ -1521,17 +2000,20 @@ class BrowserActivity : AppCompatActivity() {
         uiHandler.removeCallbacks(autoOpenNativeRunnable)
         streamDetectedBar.visibility = View.GONE
 
-        // Stop duplicate segment downloading and decoding inside WebView while ExoPlayer plays
+        // Stop duplicate segment downloading and decoding inside the browser while ExoPlayer plays
         try {
-            webView.evaluateJavascript(BrowserSmartNav.buildPauseAllMediaJs(), null)
+            runPauseAllMedia()
         } catch (_: Throwable) {
+        }
+        if (isGeckoFullscreen) {
+            geckoBridge?.exitFullScreen()
         }
         if (customVideoView != null) {
             hideFullscreenVideo()
         }
 
-        val curPage = lastMainPageUrl ?: webView.url ?: ""
-        val pageTitle = webView.title?.trim()
+        val curPage = lastMainPageUrl ?: engineCurrentUrl() ?: ""
+        val pageTitle = engineCurrentTitle()?.trim()
             ?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }
             ?: stream.hostLabel
         val siteName = resolveCurrentSiteName(curPage)
@@ -1540,10 +2022,10 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         try {
-            webView.evaluateJavascript(BrowserSmartNav.buildFindEpisodeLinksJs()) { rawLinks ->
+            runFindEpisodes { rawLinks ->
                 if (isFinishing || isDestroyed) {
                     isNativePlayerLaunching = false
-                    return@evaluateJavascript
+                    return@runFindEpisodes
                 }
                 val epLinks = BrowserSmartNav.parseEpisodeLinksResult(rawLinks)
                 val intent = NativePlayerActivity.createIntent(
@@ -1556,6 +2038,7 @@ class BrowserActivity : AppCompatActivity() {
                     title = pageTitle,
                     siteName = siteName
                 )
+                geckoBridge?.setActive(false)
                 playerLauncher.launch(intent)
             }
         } catch (_: Throwable) {
@@ -1569,6 +2052,7 @@ class BrowserActivity : AppCompatActivity() {
                 title = pageTitle,
                 siteName = siteName
             )
+            geckoBridge?.setActive(false)
             playerLauncher.launch(intent)
         }
     }
@@ -1620,19 +2104,18 @@ class BrowserActivity : AppCompatActivity() {
         isCinemaModeActive = true
         browserToolbar.visibility = View.GONE
 
-        webView.evaluateJavascript(AdBlockEngine.MAXIMIZE_VIDEO_JS) { res ->
+        runMaximizeVideo { res ->
             val mode = BrowserSmartNav.unwrapJsString(res)
             isCssVideoMaximized = (mode == "css")
             if (mode == "none") {
-                webView.evaluateJavascript(
-                    "(function(){ return window.__kumandanFocusAndActivatePlayer ? window.__kumandanFocusAndActivatePlayer() : JSON.stringify({action:'none'}); })();"
-                ) { focusRes ->
+                runFocusPlayer { focusRes ->
                     val parsed = BrowserSmartNav.parseActivateResult(focusRes)
                     if (parsed.isPlayer) {
                         lastSmartFocusXRatio = parsed.xRatio
                         lastSmartFocusYRatio = parsed.yRatio
-                        cursorLayout.dispatchTapAtRatio(webView, parsed.xRatio, parsed.yRatio)
-                        webView.requestFocus()
+                        val targetView = activeEngineView()
+                        cursorLayout.dispatchTapAtRatio(targetView, parsed.xRatio, parsed.yRatio)
+                        targetView.requestFocus()
                         isInPageVideoControlActive = true
                         showModeHud("Tam Ekran · OK: Oynat/Duraklat · ◀/▶: ±10 sn · Geri: Çık")
                     } else {
@@ -1642,7 +2125,7 @@ class BrowserActivity : AppCompatActivity() {
                     }
                 }
             } else {
-                webView.requestFocus()
+                activeEngineView().requestFocus()
                 isInPageVideoControlActive = true
                 showModeHud("Tam Ekran · OK: Oynat/Duraklat · ◀/▶: ±10 sn · Geri: Çık")
             }
@@ -1654,7 +2137,7 @@ class BrowserActivity : AppCompatActivity() {
         isInPageVideoControlActive = false
         if (isCssVideoMaximized) {
             isCssVideoMaximized = false
-            webView.evaluateJavascript(AdBlockEngine.EXIT_MAXIMIZE_VIDEO_JS, null)
+            runExitMaximizeVideo()
         }
         if (browserSpeedDialPanel.visibility != View.VISIBLE) {
             browserToolbar.visibility = View.VISIBLE
@@ -1666,8 +2149,8 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun recordCurrentPageWatchHistory() {
-        val currentUrl = webView.url ?: lastMainPageUrl ?: return
-        val pageTitle = webView.title?.trim()
+        val currentUrl = engineCurrentUrl() ?: lastMainPageUrl ?: return
+        val pageTitle = engineCurrentTitle()?.trim()
         if (!ConfigJsonCodec.shouldRecordWatchHistory(currentUrl, pageTitle)) return
 
         val host = AdBlockEngine.extractHost(currentUrl) ?: "Web"
@@ -1692,17 +2175,14 @@ class BrowserActivity : AppCompatActivity() {
             }
             cfg.copy(browserNavMode = nextMode)
         }
-        if (preservePosition && browserSpeedDialPanel.visibility != View.VISIBLE && customVideoView == null) {
+        if (preservePosition && browserSpeedDialPanel.visibility != View.VISIBLE && !isAnyFullscreen()) {
             if (updated.browserNavMode == AppConfig.NAV_MODE_CURSOR) {
                 cursorLayout.setCursorByRatio(lastSmartFocusXRatio, lastSmartFocusYRatio)
             } else {
                 val (xr, yr) = cursorLayout.currentRatios()
                 lastSmartFocusXRatio = xr
                 lastSmartFocusYRatio = yr
-                webView.evaluateJavascript(
-                    "window.__kumandanSmartFocusNear && window.__kumandanSmartFocusNear($xr, $yr);",
-                    null
-                )
+                runSmartFocusNear(xr, yr)
             }
         }
         showModeHud(
@@ -1727,19 +2207,33 @@ class BrowserActivity : AppCompatActivity() {
             "Hassas İmleç"
         }
         val streamCount = synchronized(capturedStreamsLock) { capturedStreams.size }
-        val wvBadge = if (BrowserIdentity.isWebViewOutdated(installedWebViewMajor)) {
-            "🔍 Robot Doğrulama & WebView Teşhisi ($installedWebViewLabel ⚠️)"
+        val usingGecko = isUsingGecko()
+        val diagBadge = if (usingGecko) {
+            "🔍 Robot Doğrulama & Motor Teşhisi (${GeckoRuntimeHost.geckoMajorLabel()})"
+        } else if (BrowserIdentity.isWebViewOutdated(installedWebViewMajor)) {
+            "🔍 Robot Doğrulama & Motor Teşhisi ($installedWebViewLabel ⚠️)"
         } else {
-            "🔍 Robot Doğrulama & WebView Teşhisi ($installedWebViewLabel)"
+            "🔍 Robot Doğrulama & Motor Teşhisi ($installedWebViewLabel)"
+        }
+        val engineBadge = if (usingGecko) {
+            "🦊 Tarayıcı Motoru: Firefox 153 ESR (Sistem WebView'e Geç)"
+        } else {
+            "🌐 Tarayıcı Motoru: Sistem WebView (Firefox 153 ESR'ye Geç)"
+        }
+        val uaBadge = if (usingGecko) {
+            "🌐 Tarayıcı Kimliği: ${if (cfg.desktopUserAgent) "Masaüstü Firefox" else "Orijinal Firefox (Önerilen)"}"
+        } else {
+            "🌐 Tarayıcı Kimliği: ${if (cfg.desktopUserAgent) "Masaüstü (Aynı Chrome)" else "Orijinal WebView (Önerilen)"}"
         }
         val items = arrayOf(
-            wvBadge,
+            diagBadge,
+            engineBadge,
             "🎬 Yerel Donanım Oynatıcı (${if (streamCount > 0) "$streamCount akış yakalandı" else "Henüz yok"})",
             "⚡ Otomatik Donanım Oynatıcı: ${if (cfg.autoNativePlayer) "AÇIK (Önerilen)" else "KAPALI"}",
             "📦 Tampon Testi & Profil (Şu an: ${cfg.playerBufferMb} MB)",
             "🎮 Gezinme Modunu Değiştir ($navName)",
             "🔒 Yönlendirme Koruması: ${if (cfg.strictRedirectGuard) "AÇIK" else "KAPALI"}",
-            "🌐 Tarayıcı Kimliği: ${if (cfg.desktopUserAgent) "Masaüstü (Aynı Chrome)" else "Orijinal WebView (Önerilen)"}",
+            uaBadge,
             "⛶ Sayfada Videoyu Büyüt",
             "🎤 Sesle Film / Dizi Ara",
             "⌨️ Sayfa İçi Metin / Arama Yaz",
@@ -1754,8 +2248,30 @@ class BrowserActivity : AppCompatActivity() {
             .setItems(items) { _, which ->
                 when (which) {
                     0 -> showBrowserDiagnosticsDialog(cfg)
-                    1 -> showCapturedStreamsDialog()
-                    2 -> {
+                    1 -> {
+                        val nextEngine = if (usingGecko) AppConfig.ENGINE_WEBVIEW else AppConfig.ENGINE_GECKO
+                        ServiceBridge.configRepository.updateConfig { it.copy(browserEngine = nextEngine) }
+                        if (browserSpeedDialPanel.visibility == View.VISIBLE) {
+                            intent.removeExtra(EXTRA_INITIAL_URL)
+                        } else {
+                            val resumeUrl = engineCurrentUrl() ?: lastMainPageUrl
+                            if (!resumeUrl.isNullOrBlank() && resumeUrl != "about:blank") {
+                                intent.putExtra(EXTRA_INITIAL_URL, resumeUrl)
+                            }
+                        }
+                        Toast.makeText(
+                            this,
+                            if (nextEngine == AppConfig.ENGINE_GECKO) {
+                                "🦊 Gömülü Firefox 153 ESR motoruna geçiliyor..."
+                            } else {
+                                "🌐 Sistem WebView (yedek) motoruna geçiliyor..."
+                            },
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        recreate()
+                    }
+                    2 -> showCapturedStreamsDialog()
+                    3 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
                             it.copy(autoNativePlayer = !it.autoNativePlayer)
                         }
@@ -1765,9 +2281,9 @@ class BrowserActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    3 -> BufferDialogHelper.showTestAndPickerDialog(this)
-                    4 -> toggleNavMode(preservePosition = true)
-                    5 -> {
+                    4 -> BufferDialogHelper.showTestAndPickerDialog(this)
+                    5 -> toggleNavMode(preservePosition = true)
+                    6 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
                             it.copy(strictRedirectGuard = !it.strictRedirectGuard)
                         }
@@ -1777,27 +2293,28 @@ class BrowserActivity : AppCompatActivity() {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
-                    6 -> {
+                    7 -> {
                         val updated = ServiceBridge.configRepository.updateConfig {
                             it.copy(desktopUserAgent = !it.desktopUserAgent)
                         }
                         applyUserAgent(updated.desktopUserAgent)
-                        Toast.makeText(
-                            this,
+                        val msg = if (isUsingGecko()) {
+                            if (updated.desktopUserAgent) "Masaüstü Firefox kimliği açık" else "Orijinal Firefox kimliği (Önerilen)"
+                        } else {
                             if (updated.desktopUserAgent) {
                                 "Masaüstü kimliği açık (Cloudflare döngüsü yaparsa kapatın)"
                             } else {
                                 "Orijinal WebView kimliği (Önerilen)"
-                            },
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        if (browserSpeedDialPanel.visibility != View.VISIBLE) webView.reload()
+                            }
+                        }
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                        if (browserSpeedDialPanel.visibility != View.VISIBLE) engineReload()
                     }
-                    7 -> toggleCinemaMode()
-                    8 -> launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
-                    9 -> showWebInputDialog("", "", "text")
-                    10 -> KeyboardSetupHelper.activateOrOpenSettings(this)
-                    11 -> {
+                    8 -> toggleCinemaMode()
+                    9 -> launchVoiceSearch("Sesli Site veya Film/Dizi Ara")
+                    10 -> showWebInputDialog("", "", "text")
+                    11 -> KeyboardSetupHelper.activateOrOpenSettings(this)
+                    12 -> {
                         val nextZoom = when (cfg.browserZoomPercent) {
                             100 -> 115
                             115 -> 130
@@ -1807,7 +2324,7 @@ class BrowserActivity : AppCompatActivity() {
                         ServiceBridge.configRepository.updateConfig { it.copy(browserZoomPercent = nextZoom) }
                         Toast.makeText(this, "Sayfa boyutu: %$nextZoom", Toast.LENGTH_SHORT).show()
                     }
-                    12 -> {
+                    13 -> {
                         val nextSpeed = (cfg.cursorSpeedMode + 1) % 3
                         val name = when (nextSpeed) {
                             0 -> "Hassas"
@@ -1817,14 +2334,32 @@ class BrowserActivity : AppCompatActivity() {
                         ServiceBridge.configRepository.updateConfig { it.copy(cursorSpeedMode = nextSpeed) }
                         Toast.makeText(this, "İmleç hızı: $name", Toast.LENGTH_SHORT).show()
                     }
-                    13 -> {
-                        webView.clearCache(true)
-                        webView.clearHistory()
-                        CookieManager.getInstance().removeAllCookies(null)
-                        CookieManager.getInstance().flush()
-                        Toast.makeText(this, "✅ Tarayıcı önbelleği ve çerezler temizlendi.", Toast.LENGTH_SHORT).show()
-                    }
                     14 -> {
+                        try {
+                            webView?.clearCache(true)
+                            webView?.clearHistory()
+                            CookieManager.getInstance().removeAllCookies(null)
+                            CookieManager.getInstance().flush()
+                        } catch (_: Throwable) {
+                        }
+                        if (isUsingGecko()) {
+                            geckoBridge?.clearData {
+                                runOnUiThread {
+                                    if (!isFinishing && !isDestroyed) {
+                                        Toast.makeText(
+                                            this,
+                                            "✅ Firefox 153 ESR çerez ve önbelleği temizlendi.",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                }
+                            }
+                        } else {
+                            GeckoRuntimeHost.clearStorageIfInitialized()
+                            Toast.makeText(this, "✅ Tarayıcı önbelleği ve çerezler temizlendi.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    15 -> {
                         val added = ServiceBridge.configRepository.restoreDefaultBookmarks()
                         Toast.makeText(
                             this,
@@ -1840,17 +2375,21 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun showBrowserDiagnosticsDialog(cfg: AppConfig) {
         Toast.makeText(this, "🔍 TV tarayıcı, saat ve uyumluluk teşhisi yapılıyor...", Toast.LENGTH_SHORT).show()
+        val usingGeckoNow = isUsingGecko()
+        val geckoVerNow = if (usingGeckoNow) GeckoRuntimeHost.geckoVersionString() else null
         lifecycleScope.launch {
             val report = withContext(Dispatchers.IO) {
                 BrowserDiagnostics.collectLive(
                     context = applicationContext,
                     desktopUaEnabled = cfg.desktopUserAgent,
-                    adBlockEnabled = cfg.adBlockEnabled
+                    adBlockEnabled = cfg.adBlockEnabled,
+                    usingGeckoEngine = usingGeckoNow,
+                    geckoVersion = geckoVerNow
                 )
             }
             if (isFinishing || isDestroyed) return@launch
             val builder = AlertDialog.Builder(this@BrowserActivity)
-                .setTitle("🔍 Robot Doğrulama & WebView Teşhisi")
+                .setTitle("🔍 Robot Doğrulama & Motor Teşhisi")
                 .setMessage(report.summaryText)
                 .setPositiveButton("Tamam", null)
             if (report.needsCompatRepair) {
@@ -1934,7 +2473,12 @@ class BrowserActivity : AppCompatActivity() {
                 cachedAdBlockEnabled = cfg.adBlockEnabled
                 cachedStrictRedirectGuard = cfg.strictRedirectGuard
                 cachedAutoNativePlayer = cfg.autoNativePlayer
-                webView.settings.textZoom = cfg.browserZoomPercent
+                if (isUsingGecko()) {
+                    geckoBridge?.applyZoom(cfg.browserZoomPercent)
+                    geckoBridge?.applyAdBlockConfig(cfg.adBlockEnabled)
+                } else {
+                    webView?.settings?.textZoom = cfg.browserZoomPercent
+                }
                 cursorLayout.speedMode = cfg.cursorSpeedMode
                 fullscreenCursorLayout.speedMode = cfg.cursorSpeedMode
                 val navChanged = currentNavMode != cfg.browserNavMode
@@ -1956,10 +2500,11 @@ class BrowserActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             ServiceBridge.localServerUrl.collectLatest { url ->
+                val engineNote = if (isUsingGecko()) "🦊 Firefox 153 ESR" else "🌐 Sistem WebView"
                 browserWebHintText.text = if (url != null) {
-                    "İpucu: Bir bölümde video başladığında otomatik Donanım Oynatıcıda açılır. OK basılı tutarak Akıllı Odak ↔ İmleç geçebilirsiniz. Web: $url"
+                    "$engineNote · Bir bölümde video başladığında otomatik Donanım Oynatıcıda açılır. OK basılı tutarak Akıllı Odak ↔ İmleç geçebilirsiniz. Web: $url"
                 } else {
-                    "İpucu: Film/dizi bölümlerinde yayın yakalandığında otomatik olarak Donanım Oynatıcıda açılır. Kartlarda OK basılı tutarak güncel adres arayabilirsiniz."
+                    "$engineNote · Film/dizi bölümlerinde yayın yakalandığında otomatik olarak Donanım Oynatıcıda açılır. Kartlarda OK basılı tutarak güncel adres arayabilirsiniz."
                 }
             }
         }
@@ -1971,19 +2516,16 @@ class BrowserActivity : AppCompatActivity() {
         btnToggleNavMode.setBackgroundResource(
             if (isSmart) R.drawable.tv_btn_success_selector else R.drawable.tv_focus_selector
         )
-        if (browserSpeedDialPanel.visibility == View.VISIBLE || customVideoView != null) {
+        if (browserSpeedDialPanel.visibility == View.VISIBLE || isAnyFullscreen()) {
             cursorLayout.cursorEnabled = false
         } else if (isTempChallengeCursorActive) {
             cursorLayout.cursorEnabled = true
         } else {
             cursorLayout.cursorEnabled = !isSmart
             if (isSmart && resetSmartFocus) {
-                webView.evaluateJavascript(BrowserSmartNav.SMART_NAV_BOOTSTRAP_JS, null)
+                runSmartBootstrap()
             } else if (!isSmart) {
-                webView.evaluateJavascript(
-                    "window.__kumandanSmartClear && window.__kumandanSmartClear();",
-                    null
-                )
+                runSmartClear()
             }
         }
     }
@@ -1998,10 +2540,20 @@ class BrowserActivity : AppCompatActivity() {
         btnToggleRedirectGuard.setBackgroundResource(
             if (cfg.strictRedirectGuard) R.drawable.tv_btn_success_selector else R.drawable.tv_focus_selector
         )
-        btnToggleUa.text = if (cfg.desktopUserAgent) "🖥️ Masaüstü" else "🌐 WebView"
+        btnToggleUa.text = if (cfg.desktopUserAgent) {
+            "🖥️ Masaüstü"
+        } else if (isUsingGecko()) {
+            "🦊 Firefox"
+        } else {
+            "🌐 WebView"
+        }
     }
 
     private fun applyUserAgent(desktop: Boolean) {
+        if (isUsingGecko()) {
+            geckoBridge?.applyUserAgentMode(desktop)
+            return
+        }
         val baseUa = systemDefaultUserAgent.ifBlank {
             try {
                 WebSettings.getDefaultUserAgent(this)
@@ -2011,7 +2563,7 @@ class BrowserActivity : AppCompatActivity() {
         }
         val ua = BrowserIdentity.resolveUserAgent(baseUa, desktop)
         cachedUserAgent = ua
-        webView.settings.userAgentString = ua
+        webView?.settings?.userAgentString = ua
     }
 
     private fun showSpeedDial(visible: Boolean) {
@@ -2043,7 +2595,7 @@ class BrowserActivity : AppCompatActivity() {
 
     private fun focusContentArea() {
         val useCursor = currentNavMode != AppConfig.NAV_MODE_SMART_FOCUS || isTempChallengeCursorActive
-        cursorLayout.cursorEnabled = useCursor && customVideoView == null
+        cursorLayout.cursorEnabled = useCursor && !isAnyFullscreen()
         if (useCursor && !isTempChallengeCursorActive) {
             cursorLayout.placeBelowTopEdge()
         }
@@ -2062,7 +2614,7 @@ class BrowserActivity : AppCompatActivity() {
         browserUrlEdit.setText(targetUrl)
         hideBanner()
         showSpeedDial(false)
-        webView.loadUrl(targetUrl)
+        engineLoadUrl(targetUrl)
     }
 
     private fun loadUrlWithReferer(targetUrl: String, referer: String?) {
@@ -2070,11 +2622,7 @@ class BrowserActivity : AppCompatActivity() {
         browserUrlEdit.setText(targetUrl)
         hideBanner()
         showSpeedDial(false)
-        if (!referer.isNullOrBlank()) {
-            webView.loadUrl(targetUrl, mapOf("Referer" to referer))
-        } else {
-            webView.loadUrl(targetUrl)
-        }
+        engineLoadUrl(targetUrl, referer)
     }
 
     private fun hideKeyboard(view: View) {
@@ -2086,26 +2634,25 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun sendPlayerCommand(cmd: String, showFeedback: Boolean = true) {
-        webView.evaluateJavascript(BrowserSmartNav.buildHybridPlayerCommandJs(cmd)) { res ->
+        runPlayerCmd(cmd) { res ->
             val mode = BrowserSmartNav.unwrapJsString(res)
             if (mode == "iframe" ||
-                (mode == "none" && (customVideoView != null || isInPageVideoControlActive || isCinemaModeActive))
+                (mode == "none" && (isAnyFullscreen() || isInPageVideoControlActive || isCinemaModeActive))
             ) {
                 dispatchPlayerKeyToWebView(cmd)
             } else if (mode == "none" &&
                 (cmd == "toggle" || cmd == "play") &&
                 browserSpeedDialPanel.visibility != View.VISIBLE &&
-                customVideoView == null
+                !isAnyFullscreen()
             ) {
-                webView.evaluateJavascript(
-                    "(function(){ return window.__kumandanFocusAndActivatePlayer ? window.__kumandanFocusAndActivatePlayer() : JSON.stringify({action:'none'}); })();"
-                ) { focusRes ->
+                runFocusPlayer { focusRes ->
                     val parsed = BrowserSmartNav.parseActivateResult(focusRes)
                     if (parsed.isPlayer) {
                         lastSmartFocusXRatio = parsed.xRatio
                         lastSmartFocusYRatio = parsed.yRatio
-                        cursorLayout.dispatchTapAtRatio(webView, parsed.xRatio, parsed.yRatio)
-                        webView.requestFocus()
+                        val targetView = activeEngineView()
+                        cursorLayout.dispatchTapAtRatio(targetView, parsed.xRatio, parsed.yRatio)
+                        targetView.requestFocus()
                         isInPageVideoControlActive = true
                     }
                 }
@@ -2134,22 +2681,22 @@ class BrowserActivity : AppCompatActivity() {
             "fs" -> KeyEvent.KEYCODE_F
             else -> return
         }
+        val targetView = activeEngineView()
         isDispatchingToWebViewPlayer = true
         try {
-            if (customVideoView == null || !fullscreenCursorLayout.cursorEnabled) {
-                webView.requestFocus()
+            if (!isAnyFullscreen() || (!fullscreenCursorLayout.cursorEnabled && !cursorLayout.cursorEnabled)) {
+                targetView.requestFocus()
             }
             val now = SystemClock.uptimeMillis()
-            webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
-            webView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
+            targetView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+            targetView.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0))
         } finally {
             isDispatchingToWebViewPlayer = false
         }
     }
 
     private fun moveSmartFocus(dir: String) {
-        val js = "(function(){ if (!window.__kumandanSmartMove) return JSON.stringify({status:'none'}); return window.__kumandanSmartMove('$dir'); })();"
-        webView.evaluateJavascript(js) { res ->
+        runSmartMove(dir) { res ->
             val parsed = BrowserSmartNav.parseMoveResult(res)
             when (parsed.status) {
                 BrowserSmartNav.MoveStatus.MOVED -> {
@@ -2173,8 +2720,7 @@ class BrowserActivity : AppCompatActivity() {
     }
 
     private fun activateSmartFocusedElement() {
-        val js = "(function(){ if (!window.__kumandanSmartActivate) return JSON.stringify({action:'none'}); return window.__kumandanSmartActivate(); })();"
-        webView.evaluateJavascript(js) { res ->
+        runSmartActivate { res ->
             val parsed = BrowserSmartNav.parseActivateResult(res)
             lastSmartFocusXRatio = parsed.xRatio
             lastSmartFocusYRatio = parsed.yRatio
@@ -2182,9 +2728,10 @@ class BrowserActivity : AppCompatActivity() {
                 "input" -> showWebInputDialog(parsed.value, parsed.hint, parsed.inputType)
                 "select" -> showWebSelectDialog(parsed.selectTitle, parsed.selectOptions)
                 "tap" -> {
-                    cursorLayout.dispatchTapAtRatio(webView, parsed.xRatio, parsed.yRatio)
+                    val targetView = activeEngineView()
+                    cursorLayout.dispatchTapAtRatio(targetView, parsed.xRatio, parsed.yRatio)
                     if (parsed.isPlayer) {
-                        webView.requestFocus()
+                        targetView.requestFocus()
                         isInPageVideoControlActive = true
                         showModeHud("🎬 Oynatıcı başlatılıyor · Yayın yakalanınca Donanım Oynatıcı açılır")
                     }
@@ -2203,7 +2750,7 @@ class BrowserActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle(title.ifBlank { "Kaynak / Seçenek Seç" })
             .setItems(labels) { _, which ->
-                webView.evaluateJavascript(BrowserSmartNav.buildApplySelectOptionJs(which), null)
+                runApplySelect(which)
             }
             .setNegativeButton("Kapat", null)
             .show()
@@ -2243,10 +2790,25 @@ class BrowserActivity : AppCompatActivity() {
                     fullscreenCursorLayout.placeBelowTopEdge()
                     fullscreenCursorLayout.requestFocus()
                 } else {
-                    webView.requestFocus()
+                    activeEngineView().requestFocus()
                 }
                 showFullscreenHint(
                     if (nextEnabled) "Tam Ekran İmleci: AÇIK (Menü ile kapat)" else "Tam Ekran İmleci: KAPALI (OK: Oynat/Duraklat)"
+                )
+                return true
+            }
+            if (isGeckoFullscreen) {
+                val nextEnabled = !cursorLayout.cursorEnabled
+                cursorLayout.cursorEnabled = nextEnabled
+                if (nextEnabled) {
+                    cursorLayout.placeBelowTopEdge()
+                    cursorLayout.requestFocus()
+                } else {
+                    activeEngineView().requestFocus()
+                }
+                showModeHud(
+                    if (nextEnabled) "Tam Ekran İmleci: AÇIK (Menü ile kapat)" else "Tam Ekran İmleci: KAPALI (OK: Oynat/Duraklat)",
+                    durationMs = 3000L
                 )
                 return true
             }
@@ -2268,7 +2830,7 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         if (toolbarFocused &&
-            customVideoView == null &&
+            !isAnyFullscreen() &&
             browserSpeedDialPanel.visibility != View.VISIBLE &&
             keyCode == KeyEvent.KEYCODE_DPAD_DOWN &&
             action == KeyEvent.ACTION_DOWN
@@ -2285,7 +2847,7 @@ class BrowserActivity : AppCompatActivity() {
         }
 
         // Universal remote media keys (work in both fullscreen & embedded cross-origin players)
-        if ((customVideoView != null || browserSpeedDialPanel.visibility != View.VISIBLE) &&
+        if ((isAnyFullscreen() || browserSpeedDialPanel.visibility != View.VISIBLE) &&
             action == KeyEvent.ACTION_DOWN &&
             event.repeatCount == 0
         ) {
@@ -2313,18 +2875,18 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
 
-        if (customVideoView == null &&
+        if (!isAnyFullscreen() &&
             browserSpeedDialPanel.visibility != View.VISIBLE &&
             !toolbarFocused &&
             action == KeyEvent.ACTION_DOWN
         ) {
             when (keyCode) {
                 KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
-                    cursorLayout.scrollPage(-1, webView)
+                    cursorLayout.scrollPage(-1, activeEngineView())
                     return true
                 }
                 KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
-                    cursorLayout.scrollPage(+1, webView)
+                    cursorLayout.scrollPage(+1, activeEngineView())
                     return true
                 }
             }
@@ -2369,8 +2931,46 @@ class BrowserActivity : AppCompatActivity() {
             }
         }
 
+        if (isGeckoFullscreen) {
+            if (cursorLayout.cursorEnabled) {
+                val handled = cursorLayout.handleDpadKeyEvent(
+                    event = event,
+                    targetView = activeEngineView(),
+                    allowScroll = false,
+                    onTopEdgeReached = null
+                )
+                if (handled) return true
+            } else if (action == KeyEvent.ACTION_DOWN) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (event.repeatCount == 0) {
+                            swallowNextFsCenterUp = true
+                            sendPlayerCommand("toggle")
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        val now = SystemClock.uptimeMillis()
+                        if (event.repeatCount == 0 || now - lastSmartMoveMs >= 180L) {
+                            lastSmartMoveMs = now
+                            sendPlayerCommand("fwd")
+                        }
+                        return true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        val now = SystemClock.uptimeMillis()
+                        if (event.repeatCount == 0 || now - lastSmartMoveMs >= 180L) {
+                            lastSmartMoveMs = now
+                            sendPlayerCommand("rwd")
+                        }
+                        return true
+                    }
+                }
+            }
+        }
+
         val bannerFocused = blockedRedirectBar.hasFocus()
-        if (customVideoView == null &&
+        if (!isAnyFullscreen() &&
             browserSpeedDialPanel.visibility != View.VISIBLE &&
             !toolbarFocused &&
             !bannerFocused
@@ -2462,7 +3062,7 @@ class BrowserActivity : AppCompatActivity() {
             } else {
                 val handled = cursorLayout.handleDpadKeyEvent(
                     event = event,
-                    targetView = webView,
+                    targetView = activeEngineView(),
                     allowScroll = true,
                     onTopEdgeReached = {
                         if (browserToolbar.visibility != View.VISIBLE) {

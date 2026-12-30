@@ -696,7 +696,7 @@ class LanWebServer(
 
     companion object {
         private const val MAX_HEADER_BYTES = 16 * 1024
-        private const val MAX_APK_BYTES = 100L * 1024L * 1024L
+        private const val MAX_APK_BYTES = 200L * 1024L * 1024L
         private const val MAX_CONCURRENT_CLIENTS = 12
 
         private const val IP_CACHE_TTL_MS = 10_000L

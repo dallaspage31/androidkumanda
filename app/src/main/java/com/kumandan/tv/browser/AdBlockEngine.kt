@@ -1,9 +1,21 @@
 package com.kumandan.tv.browser
 
+import org.json.JSONArray
+import org.json.JSONObject
 import java.net.URI
 import java.util.Locale
 
 object AdBlockEngine {
+
+    fun exportExtensionConfigJson(adBlockEnabled: Boolean): JSONObject {
+        return JSONObject().apply {
+            put("type", "config")
+            put("adBlockEnabled", adBlockEnabled)
+            put("adDomains", JSONArray(AD_DOMAINS.toList()))
+            put("bettingTokens", JSONArray(BETTING_OR_AD_HOST_TOKENS))
+            put("adPathHints", JSONArray(AD_PATH_HINTS))
+        }
+    }
 
     private val AD_DOMAINS: Set<String> = hashSetOf(
         // Google / DoubleClick / YouTube ads & trackers

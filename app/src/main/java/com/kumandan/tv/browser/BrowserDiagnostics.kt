@@ -30,7 +30,9 @@ object BrowserDiagnostics {
         val animatorDurationScale: Float?,
         val clockDriftSeconds: Long?,
         val disabledCompatPackages: List<String>,
-        val assistantDisabled: Boolean
+        val assistantDisabled: Boolean,
+        val usingGeckoEngine: Boolean = false,
+        val geckoVersion: String? = null
     )
 
     data class Report(
@@ -71,31 +73,39 @@ object BrowserDiagnostics {
         var needsCompatRepair = false
         var hasActionableFixes = false
 
-        // 1. WebView / Chromium version & Android 9 EOL check
-        val major = snapshot.chromiumMajor
-        when {
-            major == null -> {
-                findings.add("⚠️ WebView sürümü okunamadı (${snapshot.webViewLabel}).")
-            }
-            snapshot.androidApi <= 28 && major < 138 -> {
-                hasActionableFixes = true
-                findings.add(
-                    "⚠️ WebView eski (Chrome/$major): Android 9'da son desteklenen sürüm Chrome 138'dir. " +
-                        "Google Play Store'dan 'Google Chrome' (veya Android System WebView) güncellemesi yapın."
-                )
-            }
-            snapshot.androidApi <= 28 && major == 138 -> {
-                findings.add(
-                    "ℹ️ Android 9 WebView limiti (Chrome/138): Google, Ağustos 2025'te Android 9 için Chrome/WebView güncellemelerini 138'de durdurdu. " +
-                        "TV'deki TÜM WebView tarayıcıları bu motoru paylaşır; güncel siteler bu eski motoru görünce bazen fazladan doğrulama çıkarabilir."
-                )
-            }
-            major < 120 -> {
-                hasActionableFixes = true
-                findings.add("⚠️ WebView sürümü eski (Chrome/$major). Play Store'dan güncelleyin.")
-            }
-            else -> {
-                findings.add("✅ WebView motoru: ${snapshot.webViewLabel}")
+        // 1. Browser Engine (Embedded GeckoView vs Android System WebView)
+        if (snapshot.usingGeckoEngine) {
+            val gVer = snapshot.geckoVersion?.takeIf { it.isNotBlank() } ?: "153"
+            findings.add(
+                "✅ Gömülü Tarayıcı Motoru: Firefox $gVer (GeckoView ESR). " +
+                    "Android 9'un donmuş Chrome 138 sistem WebView'i yerine güncel Firefox motoru kullanılıyor."
+            )
+        } else {
+            val major = snapshot.chromiumMajor
+            when {
+                major == null -> {
+                    findings.add("⚠️ WebView sürümü okunamadı (${snapshot.webViewLabel}).")
+                }
+                snapshot.androidApi <= 28 && major < 138 -> {
+                    hasActionableFixes = true
+                    findings.add(
+                        "⚠️ WebView eski (Chrome/$major): Android 9'da son desteklenen sürüm Chrome 138'dir. " +
+                            "Gömülü Firefox (GeckoView) motoruna geçmeniz önerilir."
+                    )
+                }
+                snapshot.androidApi <= 28 && major == 138 -> {
+                    findings.add(
+                        "ℹ️ Android 9 WebView limiti (Chrome/138): Google, Ağustos 2025'te Android 9 için Chrome/WebView güncellemelerini 138'de durdurdu. " +
+                            "Daha güncel motor için 'Tarayıcı Motoru → Firefox (GeckoView)' seçebilirsiniz."
+                    )
+                }
+                major < 120 -> {
+                    hasActionableFixes = true
+                    findings.add("⚠️ WebView sürümü eski (Chrome/$major). Play Store'dan güncelleyin veya GeckoView'e geçin.")
+                }
+                else -> {
+                    findings.add("✅ WebView motoru: ${snapshot.webViewLabel}")
+                }
             }
         }
 
@@ -145,7 +155,13 @@ object BrowserDiagnostics {
         }
 
         // 5. Desktop UA check
-        if (snapshot.desktopUaEnabled) {
+        if (snapshot.usingGeckoEngine) {
+            if (snapshot.desktopUaEnabled) {
+                findings.add("ℹ️ Tarayıcı kimliği: Masaüstü Firefox (yerel GeckoView masaüstü modu).")
+            } else {
+                findings.add("✅ Tarayıcı kimliği: Orijinal Firefox (Önerilen).")
+            }
+        } else if (snapshot.desktopUaEnabled) {
             hasActionableFixes = true
             findings.add("⚠️ Masaüstü UA açık: Cloudflare doğrulama döngüsüne yol açabilir; 'Orijinal WebView' önerilir.")
         } else {
@@ -178,7 +194,9 @@ object BrowserDiagnostics {
     fun collectLive(
         context: Context,
         desktopUaEnabled: Boolean,
-        adBlockEnabled: Boolean
+        adBlockEnabled: Boolean,
+        usingGeckoEngine: Boolean = false,
+        geckoVersion: String? = null
     ): Report {
         val defaultUa = try {
             WebSettings.getDefaultUserAgent(context).orEmpty()
@@ -208,6 +226,7 @@ object BrowserDiagnostics {
         val compatCheckList = (SonyDebloatCatalog.WEB_AND_GOOGLE_COMPAT_ENTRIES.map { it.packageName } + listOf(
             "com.android.chrome",
             "com.google.android.webview",
+            "com.android.webview",
             "com.google.android.gms",
             "com.google.android.gsf",
             "com.google.android.ext.services",
@@ -230,7 +249,9 @@ object BrowserDiagnostics {
                 animatorDurationScale = animScale,
                 clockDriftSeconds = driftSec,
                 disabledCompatPackages = disabledCompat,
-                assistantDisabled = assistantDisabled
+                assistantDisabled = assistantDisabled,
+                usingGeckoEngine = usingGeckoEngine,
+                geckoVersion = geckoVersion
             )
         )
     }

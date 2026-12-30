@@ -83,6 +83,7 @@ data class AppConfig(
     val browserZoomPercent: Int = 100,
     val cursorSpeedMode: Int = 1, // 0 = Hassas, 1 = Dengeli, 2 = Hızlı
     val browserNavMode: Int = NAV_MODE_SMART_FOCUS, // 0 = Akıllı TV Odak, 1 = İmleç Modu
+    val browserEngine: Int = ENGINE_GECKO, // 0 = Gömülü GeckoView (Firefox 153 ESR), 1 = Sistem WebView
     val autoNativePlayer: Boolean = true,
     val playerBufferMb: Int = BufferAdvisor.DEFAULT_BUFFER_MB,
     val webServerEnabled: Boolean = true,
@@ -94,6 +95,9 @@ data class AppConfig(
     companion object {
         const val NAV_MODE_SMART_FOCUS = 0
         const val NAV_MODE_CURSOR = 1
+
+        const val ENGINE_GECKO = 0
+        const val ENGINE_WEBVIEW = 1
 
         const val DEFAULT_OTA_URL =
             "https://api.github.com/repos/dallaspage31/androidkumanda/releases/latest"

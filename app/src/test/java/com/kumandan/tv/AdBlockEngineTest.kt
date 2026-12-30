@@ -287,4 +287,25 @@ class AdBlockEngineTest {
             )
         )
     }
+
+    @Test
+    fun exportsConsistentExtensionConfigJsonForGeckoWebExtension() {
+        val enabledCfg = AdBlockEngine.exportExtensionConfigJson(adBlockEnabled = true)
+        assertEquals("config", enabledCfg.getString("type"))
+        assertTrue(enabledCfg.getBoolean("adBlockEnabled"))
+
+        val domains = enabledCfg.getJSONArray("adDomains")
+        val tokens = enabledCfg.getJSONArray("bettingTokens")
+        val pathHints = enabledCfg.getJSONArray("adPathHints")
+        assertTrue("adDomains must not be empty", domains.length() > 30)
+        assertTrue("bettingTokens must not be empty", tokens.length() > 15)
+        assertTrue("adPathHints must not be empty", pathHints.length() > 5)
+
+        val domainSet = (0 until domains.length()).map { domains.getString(it) }.toSet()
+        assertTrue(domainSet.contains("doubleclick.net"))
+        assertTrue(domainSet.contains("popads.net"))
+
+        val disabledCfg = AdBlockEngine.exportExtensionConfigJson(adBlockEnabled = false)
+        assertFalse(disabledCfg.getBoolean("adBlockEnabled"))
+    }
 }

@@ -52,6 +52,7 @@ class TvCursorLayout @JvmOverloads constructor(
     var onLongPressCenter: (() -> Unit)? = null
     var onCursorMoved: ((xRatio: Float, yRatio: Float) -> Unit)? = null
     var externalJsScroll: ((dyPx: Int) -> Unit)? = null
+    var externalScrollYProvider: (() -> Int)? = null
 
     private val density: Float = resources.displayMetrics.density.coerceAtLeast(1f)
 
@@ -320,7 +321,8 @@ class TvCursorLayout @JvmOverloads constructor(
             }
         } else if (deltaY < 0 && nextY < scrollThreshold && targetView != null) {
             if (nextY <= edgePad) {
-                if (targetView.scrollY <= 4) {
+                val currentScrollY = externalScrollYProvider?.invoke() ?: targetView.scrollY
+                if (currentScrollY <= 4) {
                     val cb = onTopEdgeCallback
                     if (cb != null) {
                         stopTicker()
